@@ -1,7 +1,10 @@
-from opendm import log
-from shlex import _find_unsafe
 import json
 import os
+import re
+
+# Matches any character that shlex.quote would quote. Copied from Python 3.13:
+# https://github.com/python/cpython/blob/v3.13.0/Lib/shlex.py#L321
+_find_unsafe = re.compile(r'[^\w@%+=:,./-]', re.ASCII).search
 
 def double_quote(s):
     """Return a shell-escaped version of the string *s*."""
@@ -35,6 +38,8 @@ def save_opts(opts_json, args):
         with open(opts_json, "w", encoding='utf-8') as f:
             f.write(json.dumps(args_to_dict(args)))
     except Exception as e:
+        # opendm.log imports this module, so it cannot be imported at the top.
+        from opendm import log
         log.ODM_WARNING("Cannot save options to %s: %s" % (opts_json, str(e)))
 
 def compare_args(opts_json, args, rerun_stages):

@@ -5,7 +5,6 @@ import math
 
 import exifread
 import numpy as np
-from six import string_types
 from datetime import datetime, timedelta, timezone
 
 from opendm import log
@@ -578,12 +577,12 @@ class ODM_Photo:
             if tag in xmp_tags:
                 t = xmp_tags[tag]
 
-                if isinstance(t, string_types):
+                if isinstance(t, str):
                     return str(t)
                 elif isinstance(t, dict):
                     items = t.get('rdf:Seq', {}).get('rdf:li', {})
                     if items:
-                        if isinstance(items, string_types):
+                        if isinstance(items, str):
                             return items
                         return " ".join(items)
                 elif isinstance(t, int) or isinstance(t, float):
