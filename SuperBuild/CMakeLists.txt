@@ -127,6 +127,7 @@ set(custom_libs OpenSfM
     PyPopsift
     Obj2Tiles
     OpenPointClass
+    PoissonRecon
     RenderDEM
 )
 
@@ -143,69 +144,6 @@ externalproject_add(mve
 foreach(lib ${custom_libs})
 	SETUP_EXTERNAL_PROJECT_CUSTOM(${lib})
 endforeach()
-
-include(ProcessorCount)
-if(DEFINED ENV{CMAKE_BUILD_PARALLEL_LEVEL})
-  set(nproc $ENV{CMAKE_BUILD_PARALLEL_LEVEL})
-else()
-  ProcessorCount(nproc)
-endif()
-
-if (WIN32)
-    find_program(MSBUILD_EXECUTABLE msbuild REQUIRED)
-    if(NOT CMAKE_VS_PLATFORM_TOOLSET)
-        set(CMAKE_VS_PLATFORM_TOOLSET "v143")
-    endif()
-    if(NOT CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
-        if(DEFINED ENV{WindowsSDKVersion})
-            string(STRIP "$ENV{WindowsSDKVersion}" _poisson_sdk_ver)
-            string(REGEX REPLACE "\\\\+$" "" _poisson_sdk_ver "${_poisson_sdk_ver}")
-            set(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION "${_poisson_sdk_ver}")
-        else()
-            file(GLOB _poisson_sdk_dirs "C:/Program Files (x86)/Windows Kits/10/Include/10.0.*")
-            list(SORT _poisson_sdk_dirs)
-            list(REVERSE _poisson_sdk_dirs)
-            if(_poisson_sdk_dirs)
-                get_filename_component(_poisson_sdk_ver "${_poisson_sdk_dirs}" NAME)
-                set(CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION "${_poisson_sdk_ver}")
-            endif()
-        endif()
-    endif()
-    if(NOT CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
-        message(FATAL_ERROR "Windows SDK version not found. Run builds from pixi shell after MSVC activation, or set CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION.")
-    endif()
-    set(POISSON_BUILD_CMD
-        "${MSBUILD_EXECUTABLE}"
-        "${SB_SOURCE_DIR}/PoissonRecon/PoissonRecon.vcxproj"
-        "/p:configuration=${CMAKE_BUILD_TYPE}"
-        "/p:Platform=x64"
-        "/p:PlatformToolset=${CMAKE_VS_PLATFORM_TOOLSET}"
-        "/p:WindowsTargetPlatformVersion=${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
-    set (POISSON_BIN_PATH "x64/${CMAKE_BUILD_TYPE}/PoissonRecon.exe")
-else()
-    # Inherit pixi/conda compiler flags (LDFLAGS for -ljpeg, etc.) from the shell environment.
-    set (POISSON_BUILD_CMD bash -lc "make -j${nproc} poissonrecon")
-    set (POISSON_BIN_PATH "Linux/PoissonRecon")
-    if (APPLE)
-        set(POISSON_BUILD_CMD bash -lc "make -j${nproc} -f Makefile.macos poissonrecon COMPILER=${CMAKE_CXX_COMPILER} CONDA_PREFIX=$ENV{CONDA_PREFIX}")
-    endif()
-endif()
-externalproject_add(poissonrecon
-    GIT_REPOSITORY    https://github.com/OpenDroneMap/PoissonRecon.git
-    GIT_TAG           290
-    PREFIX            ${SB_BINARY_DIR}/PoissonRecon
-    SOURCE_DIR        ${SB_SOURCE_DIR}/PoissonRecon
-    UPDATE_COMMAND    ""
-    PATCH_COMMAND     ${CMAKE_COMMAND} -P ${SB_ROOT_DIR}/cmake/apply-patch.cmake
-                          ${SB_ROOT_DIR}/cmake/poissonrecon-sparsematrix-rows.patch
-                          ${SB_ROOT_DIR}/cmake/poissonrecon-zlib-byte.patch
-                          ${SB_ROOT_DIR}/cmake/poissonrecon-png-mac.patch
-                          ${SB_ROOT_DIR}/cmake/poissonrecon-macos-makefile.patch
-    CONFIGURE_COMMAND ""
-    BUILD_IN_SOURCE 1
-    BUILD_COMMAND    ${POISSON_BUILD_CMD}
-    INSTALL_COMMAND  ${CMAKE_COMMAND} -E copy ${SB_SOURCE_DIR}/PoissonRecon/Bin/${POISSON_BIN_PATH} ${SB_INSTALL_DIR}/bin
-)
 
 externalproject_add(dem2mesh
     DEPENDS           gdal
