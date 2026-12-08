@@ -9,6 +9,7 @@ from opendm import log
 from opendm import io
 from opendm import system
 from opendm import multispectral
+from opendm import config
 
 from opendm.progress import progressbc
 from opendm.photo import ODM_Photo
@@ -439,9 +440,18 @@ class ODM_Stage:
         start_time = system.now_raw()
         log.logger.log_json_stage_run(self.name, start_time)
 
+        # `.<stage>.running` file left behind if a previous run was interrupted.
+        # If so, the stage is rerun from the start.
+        running_file = io.join_paths(self.args.project_path, ".%s.running" % self.name)
+        if io.file_exists(running_file) and not self.rerun():
+            log.ODM_WARNING("%s stage did not finish on the previous run, rerunning from here" % self.name)
+            self.args.rerun_from = config.processopts[config.processopts.index(self.name):]
+        io.touch(running_file)
+
         log.ODM_INFO('Running %s stage' % self.name)
         
         self.process(self.args, outputs)
+        os.remove(running_file)
 
         # The tree variable should always be populated at this point
         if outputs.get('tree') is None:
