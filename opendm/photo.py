@@ -187,7 +187,9 @@ class ODM_Photo:
         self.longitude = geo_entry.x
         self.altitude = geo_entry.z
         if geo_entry.yaw is not None and geo_entry.pitch is not None and geo_entry.roll is not None:
-            self.yaw = geo_entry.yaw 
+            # Geo files supply normalized image angles, not raw gimbal angles.
+            self._gimbal_pitch_offset = False
+            self.yaw = geo_entry.yaw
             self.pitch = geo_entry.pitch
             self.roll = geo_entry.roll
             self.dls_yaw = geo_entry.yaw
@@ -312,7 +314,12 @@ class ODM_Photo:
             f.seek(0)
             xmp = self.get_xmp(f)
 
+            # A camera can split its angles across RDF descriptions. Resolve
+            # all fields together and normalize the mount rotation once.
+            camera_tags = {}
             for xtags in xmp:
+                if isinstance(xtags, dict):
+                    camera_tags.update(xtags)
                 try:
                     band_name = self.get_xmp_tag(xtags, ['Camera:BandName', '@Camera:BandName', 'FLIR:BandName'])
                     if band_name is not None:
@@ -458,26 +465,6 @@ class ODM_Photo:
                         if camera_projection in projections:
                             self.camera_projection = camera_projection
 
-                    # OPK
-                    # The gimbal can point away from the aircraft heading.
-                    self.set_camera_yaw(xtags)
-                    self.set_attr_from_xmp_tag('pitch', xtags, ['@drone-dji:GimbalPitchDegree', '@Camera:Pitch', 'Camera:Pitch'], float)
-                    self.set_attr_from_xmp_tag('roll', xtags, ['@drone-dji:GimbalRollDegree', '@Camera:Roll', 'Camera:Roll'], float)
-
-                    # Normalize YPR conventions (assuming nadir camera)
-                    # Yaw: 0 --> top of image points north
-                    # Yaw: 90 --> top of image points east
-                    # Yaw: 270 --> top of image points west
-                    # Pitch: 0 --> nadir camera
-                    # Pitch: 90 --> camera is looking forward
-                    # Roll: 0 (assuming gimbal)
-                    if self.has_ypr():
-                        if self.camera_make.lower() in ['dji', 'hasselblad']:
-                            self.pitch = 90 + self.pitch
-                    
-                        if self.camera_make.lower() == 'sensefly':
-                            self.roll *= -1
-
                 except Exception as e:
                     log.ODM_WARNING("Cannot read XMP tags for %s: %s" % (self.filename, str(e)))
 
@@ -489,6 +476,12 @@ class ODM_Photo:
                 #     'Camera:WavelengthFWHM'
                 # ], float)
         
+            if camera_tags:
+                try:
+                    self.set_camera_angles(camera_tags)
+                except (AttributeError, TypeError, ValueError) as e:
+                    log.ODM_WARNING("Cannot read camera angles for %s: %s" % (self.filename, e))
+
         # Special case band handling for AeroVironment Quantix images
         # for some reason, they don't store band information in EXIFs
         if self.camera_make.lower() == 'aerovironment' and \
@@ -560,18 +553,44 @@ class ODM_Photo:
 
         return focal_ratio
 
-    def set_camera_yaw(self, tags):
-        for name in ('@drone-dji:GimbalYawDegree', '@drone-dji:FlightYawDegree',
-                     '@Camera:Yaw', 'Camera:Yaw'):
+    def camera_angle(self, tags, names):
+        """Return the first finite angle, including fractional XMP values."""
+        for name in names:
             value = self.get_xmp_tag(tags, name)
             if value is not None:
                 try:
                     angle = float(self.try_parse_fraction(value) if '/' in str(value) else value)
-                except (ValueError, TypeError, ZeroDivisionError):
+                except (ValueError, TypeError, OverflowError):
                     continue
                 if np.isfinite(angle):
-                    self.yaw = angle
-                    return
+                    return angle
+        return None
+
+    def set_camera_yaw(self, tags):
+        # The gimbal can point away from the aircraft heading.
+        self.yaw = self.camera_angle(tags, ('@drone-dji:GimbalYawDegree', '@drone-dji:FlightYawDegree',
+                                            '@Camera:Yaw', 'Camera:Yaw'))
+
+    def set_camera_angles(self, tags):
+        self.set_camera_yaw(tags)
+        gimbal_pitch = self.camera_angle(tags, ('@drone-dji:GimbalPitchDegree',))
+        self.pitch = gimbal_pitch if gimbal_pitch is not None else self.camera_angle(
+            tags, ('@Camera:Pitch', 'Camera:Pitch'))
+        self.roll = self.camera_angle(tags, ('@drone-dji:GimbalRollDegree', '@Camera:Roll', 'Camera:Roll'))
+        self._gimbal_pitch_offset = False
+        if self.has_ypr():
+            if self.camera_make.lower() in ('dji', 'hasselblad'):
+                # Keep the public pitch field at 0 for nadir and 90 for level.
+                self.pitch += 90.
+                self._gimbal_pitch_offset = gimbal_pitch is not None
+            elif self.camera_make.lower() == 'sensefly':
+                self.roll *= -1
+
+    def apply_camera_yaw_offset(self, degrees):
+        """Adjust fresh image headings clockwise before any geo.txt overrides."""
+        if self.has_ypr():
+            self.yaw = (self.yaw + degrees + 180.) % 360. - 180.
+            self.compute_opk()
 
     def set_attr_from_xmp_tag(self, attr, xmp_tags, tags, cast=None):
         v = self.get_xmp_tag(xmp_tags, tags)
@@ -928,16 +947,22 @@ class ODM_Photo:
             self.longitude is not None
     
     def compute_opk(self):
-        if self.has_ypr() and self.has_geo():
-            # Use the same local east/north/up frame as OpenSfM. Pitch has
-            # already been normalized to zero at nadir when reading the XMP.
-            opk = opk_from_ypr(self.latitude, self.longitude, self.altitude or 0.0,
-                               self.yaw, self.pitch, self.roll)
-            if opk is not None:
+        self.omega = self.phi = self.kappa = None
+        if not (self.has_ypr() and self.has_geo()):
+            return
+
+        # OpenSfM uses local east/north/up. For DJI, apply the camera mount
+        # rotation after the raw gimbal rotations. Adding 90 to pitch inside
+        # the YPR product is only equivalent when roll is zero.
+        mount = getattr(self, '_gimbal_pitch_offset', False)
+        pitch = self.pitch - 90. if mount else self.pitch
+        angles = [self.latitude, self.longitude, self.altitude or 0., self.yaw, pitch, self.roll]
+        if np.isfinite(angles).all():
+            opk = opk_from_ypr(*angles, apply_pitch_offset=mount)
+            if opk is not None and np.isfinite(list(opk.values())).all():
                 self.omega, self.phi, self.kappa = opk['omega'], opk['phi'], opk['kappa']
-            else:
-                self.omega = self.phi = self.kappa = None
-                log.ODM_WARNING("Cannot compute OPK angles for %s" % self.filename)
+                return
+        log.ODM_WARNING("Cannot compute OPK angles for %s" % self.filename)
 
     def get_capture_megapixels(self):
         if self.exif_width is not None and self.exif_height is not None:

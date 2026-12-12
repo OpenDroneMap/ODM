@@ -146,6 +146,7 @@ class ODMLoadDatasetStage(types.ODM_Stage):
 
         # check if we rerun cell or not
         images_database_file = os.path.join(tree.root_path, 'images.json')
+        yaw_offset = getattr(args, 'camera_yaw_offset', None)
         if not io.file_exists(images_database_file) or self.rerun():
             if not os.path.exists(images_dir):
                 raise system.ExitException("There are no images in %s! Make sure that your project path and dataset name is correct. The current is set to: %s" % (images_dir, args.project_path))
@@ -214,6 +215,9 @@ class ODMLoadDatasetStage(types.ODM_Stage):
                         try:
                             p = types.ODM_Photo(f)
                             p.source_bytes = os.path.getsize(f)
+                            if yaw_offset is not None:
+                                p.apply_camera_yaw_offset(yaw_offset)
+                                p.requested_yaw_offset = yaw_offset
                             p.set_mask(find_mask(f, masks))
                             photos.append(p)
                             dataset_list.write(photos[-1].filename + '\n')
@@ -341,6 +345,9 @@ class ODMLoadDatasetStage(types.ODM_Stage):
         else:
             # We have an images database, just load it
             photos = load_images_database(images_database_file)
+            if any(getattr(p, 'requested_yaw_offset', None) != yaw_offset for p in photos):
+                raise system.ExitException("Cached camera headings use a different --camera-yaw-offset. "
+                                           "Run with --rerun-from dataset to rebuild the camera priors.")
 
         log.ODM_INFO('Found %s usable images' % len(photos))
         log.logger.log_json_images(len(photos))

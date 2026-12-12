@@ -29,15 +29,54 @@ arrays for the most recent camera and use lossless ZSTD compression for the
 temporary RGB TIFFs on Apple silicon. Readers of those intermediates need
 ZSTD support. Test the pipeline if using a custom OpenCV or TIFF build.
 
-In the standard ODM pipeline, feature extraction and dense reconstruction
-still use the CPU on these machines. A faster remap may have little effect
-on overall time when decoding, compression or other stages dominate.
+## Optional Metal reconstruction stages
 
-The [standalone Metal depth benchmark](../contrib/metal-depth/README.md)
-can also run the per-pixel multiview depth search on Apple silicon. Use a
-separate test scene for that experiment. Its parallel search can change
-surface detail and coverage. Building it leaves the ODM executable and
-survey settings unchanged.
+On a native Apple silicon installation with the pinned dependencies, build
+the components you want from the checkout, outside a Pixi shell.
+
+```sh
+./scripts/build-metal-features.sh
+./contrib/metal-depth/build.sh
+./contrib/metal-texture/build.sh
+```
+
+If the Conda linker requires an older, installed SDK, see the
+[depth build instructions](../contrib/metal-depth/README.md). Rebuild the
+optional components after changing the corresponding source or dependencies.
+The two native applications are separate from the standard SuperBuild binaries.
+
+Use a new project with its own `images/` directory for a comparison.
+The following example enables all four experimental options.
+
+```sh
+pixi run --locked odm -- --project-path ~/Downloads/odm survey-metal \
+  --max-concurrency 8 --feature-quality ultra --pc-quality ultra \
+  --metal-features --metal-depth --metal-fusion --metal-texture
+```
+
+| Switch | Accelerated work | Log evidence |
+| --- | --- | --- |
+| [`--metal-features`](metal-features.md) | Gaussian filtering and DSP-SIFT descriptors with the default `dspsift` feature type | `Metal Root DSP-SIFT` |
+| [`--metal-depth`](../contrib/metal-depth/README.md) | Multiview depth and normal search, refinement and geometric checks | `Metal multiview solve` |
+| [`--metal-fusion`](../contrib/metal-depth/README.md) | Weighted reconstruction of positions, normals and colors with the default `fuse` filter | `Metal fusion reduced` |
+| [`--metal-texture`](../contrib/metal-texture/README.md) | RGB8 view gradients and atlas padding | `Metal texture gradient` and `Metal texture padding` |
+
+Each flag is independent. Requesting an unavailable component logs a
+warning and leaves that part on the CPU. Native code can also fall back
+for individual inputs. Check the actual dispatch counts and fallback messages.
+Matching, bundle adjustment, depth association, meshing, view selection,
+seam optimization and encoding continue to use the CPU.
+
+Use `--no-gpu` for the CPU control, including lens correction. A nonempty
+`ODM_NO_GPU` disables the Metal paths too. Keep all other settings and
+input files identical. Changes to these four options can rerun the affected
+stages in a cached project. Avoid reusing a project for timing tests.
+
+Metal depth search changes the order of candidate testing. Expect different
+geometry, especially at edges and on uniform surfaces. Compare a CPU repeat,
+check coverage and validate dimensions against independent measurements
+before relying on the result for design. See also the
+[camera and ground checks](camera-ground-checks.md).
 
 ## Lossless texture PNGs
 

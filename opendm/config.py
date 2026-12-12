@@ -24,6 +24,7 @@ rerun_stages = {
     'boundary': 'odm_filterpoints',
     'build_overviews': 'odm_orthophoto',
     'camera_lens': 'dataset',
+    'camera_yaw_offset': 'dataset',
     'cameras': 'dataset',
     'cog': 'odm_dem',
     'copy_to': 'odm_postprocess',
@@ -55,6 +56,10 @@ rerun_stages = {
     'mesh_size': 'odm_meshing',
     'min_num_features': 'opensfm',
     'name': None,
+    'metal_features': 'opensfm',
+    'metal_depth': 'openmvs',
+    'metal_fusion': 'openmvs',
+    'metal_texture': 'mvs_texturing',
     'no_gpu': None,
     'optimize_disk_space': None,
     'orthophoto_compression': 'odm_orthophoto',
@@ -302,6 +307,12 @@ def config(argv=None, parser=None):
                 'tries to determine a lens type from the images metadata. Can be one of: %(choices)s. Default: '
                 '%(default)s'))
 
+    parser.add_argument('--camera-yaw-offset',
+                        metavar='<degrees>', action=StoreValue, type=float, default=None,
+                        help='Add a calibrated heading offset to image metadata, in degrees clockwise '
+                             'from -180 to 180. Explicit orientations in a geo file take precedence. '
+                             'Omit for no correction.')
+
     parser.add_argument('--radiometric-calibration',
             metavar='<string>',
             action=StoreValue,
@@ -391,6 +402,16 @@ def config(argv=None, parser=None):
                         'Ordinarily, GSD estimates are used to cap the maximum resolution of image outputs and resizes images when necessary, resulting in faster processing and lower memory usage. '
                         'Since GSD is an estimate, sometimes ignoring it can result in slightly better image output quality. '
                         'Never set --ignore-gsd to true unless you are positive you need it, and even then: do not use it. Default: %(default)s')
+
+    for switch, operation in (
+        ('features', 'DSP-SIFT descriptors'),
+        ('depth', 'multiview depth estimation'),
+        ('fusion', 'weighted point fusion with --pc-fusion-filter fuse'),
+        ('texture', 'texture processing'),
+    ):
+        parser.add_argument('--metal-' + switch, action=StoreTrue, nargs=0, default=None,
+                            help='Experimental Apple silicon acceleration for ' + operation +
+                                 '. Requires the optional native build. Disabled by default.')
 
     parser.add_argument('--no-gpu',
                     action=StoreTrue,
@@ -976,6 +997,15 @@ def config(argv=None, parser=None):
 
     if args.smrf_cell is not None and (not math.isfinite(args.smrf_cell) or args.smrf_cell <= 0):
         parser.error("--smrf-cell must be a positive, finite number of meters")
+
+    if args.camera_yaw_offset is not None:
+        if not -180 <= args.camera_yaw_offset <= 180:
+            parser.error("--camera-yaw-offset must be a finite value from -180 to 180 degrees")
+        if args.camera_yaw_offset == 0:
+            # Older project settings lack this key. Keep their cached results
+            # and avoid forwarding a literal "None" to split submodels.
+            args.camera_yaw_offset = None
+            vars(args).pop('camera_yaw_offset_is_set', None)
 
     # check that the project path setting has been set properly
     if not args.project_path:

@@ -9,6 +9,7 @@ if sys.version_info.major < 3:
 import os
 from opendm import log
 from opendm import config
+from opendm import metal
 from opendm import system
 from opendm import io
 from opendm.progress import progressbc
@@ -27,6 +28,7 @@ def odm_version():
 
 if __name__ == '__main__':
     args = config.config()
+    metal.configure(args)
 
     log.ODM_INFO('Initializing ODM %s - %s' % (odm_version(), system.now()))
 

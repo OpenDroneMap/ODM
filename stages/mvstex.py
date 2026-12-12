@@ -3,7 +3,7 @@ import os, shutil
 from opendm import log
 from opendm import io
 from opendm import system
-from opendm import context
+from opendm import metal
 from opendm import types
 from opendm.multispectral import get_primary_band_name
 from opendm.photo import find_largest_photo_dim
@@ -93,7 +93,7 @@ class ODMMvsTexStage(types.ODM_Stage):
 
                 # mvstex definitions
                 kwargs = {
-                    'bin': context.mvstex_path,
+                    'bin': metal.texturer(args),
                     'out_dir': os.path.join(r['out_dir'], "odm_textured_model_geo"),
                     'model': r['model'],
                     'dataTerm': 'gmi',

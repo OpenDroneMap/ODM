@@ -3,7 +3,7 @@ import shutil, os, glob, math, sys
 from opendm import log
 from opendm import io
 from opendm import system
-from opendm import context
+from opendm import metal
 from opendm import point_cloud
 from opendm import types
 from opendm.gpu import has_gpu
@@ -20,6 +20,7 @@ class ODMOpenMVSStage(types.ODM_Stage):
         photos = reconstruction.photos
         octx = OSFMContext(tree.opensfm)
         pc_tile = False
+        densify_path = metal.densifier(args)
 
         if not photos:
             raise system.ExitException('Not enough photos in photos array to start OpenMVS')
@@ -113,7 +114,7 @@ class ODMOpenMVSStage(types.ODM_Stage):
                 f.write("Optimize = 7\nMin Views Filter = 1\n")
 
             def run_densify():
-                system.run('"%s" "%s" %s' % (context.omvs_densify_path, 
+                system.run('"%s" "%s" %s' % (densify_path,
                                         openmvs_scene_file,
                                         ' '.join(config + gpu_config + extra_config)))
             
@@ -150,7 +151,7 @@ class ODMOpenMVSStage(types.ODM_Stage):
                     '-w "%s"' % depthmaps_dir, 
                     "-v 0",
                 ]
-                system.run('"%s" "%s" %s' % (context.omvs_densify_path, 
+                system.run('"%s" "%s" %s' % (densify_path,
                                         openmvs_scene_file,
                                         ' '.join(config + gpu_config + extra_config)))
                 
@@ -191,7 +192,7 @@ class ODMOpenMVSStage(types.ODM_Stage):
                             config.append('--geometric-iters 0')
 
                         try:
-                            system.run('"%s" "%s" %s' % (context.omvs_densify_path, sf, ' '.join(config + gpu_config + extra_config)))
+                            system.run('"%s" "%s" %s' % (densify_path, sf, ' '.join(config + gpu_config + extra_config)))
                         except system.SubprocessException as e:
                             # A killed process can leave a partial PLY. Do not merge
                             # it or silently publish a cloud missing a whole tile.
@@ -207,7 +208,7 @@ class ODMOpenMVSStage(types.ODM_Stage):
                         else:
                             # Filter
                             if args.pc_filter > 0:
-                                system.run('"%s" "%s" --filter-point-cloud %s -v 0 --archive-type 3 %s' % (context.omvs_densify_path, scene_dense_mvs, filter_point_th, ' '.join(gpu_config + extra_config)))
+                                system.run('"%s" "%s" --filter-point-cloud %s -v 0 --archive-type 3 %s' % (densify_path, scene_dense_mvs, filter_point_th, ' '.join(gpu_config + extra_config)))
                             else:
                                 # Just rename
                                 log.ODM_INFO("Skipped filtering, %s --> %s" % (scene_ply_unfiltered, scene_ply))
@@ -245,7 +246,7 @@ class ODMOpenMVSStage(types.ODM_Stage):
                             "-v 0"
                         ]
                         try:
-                            system.run('"%s" %s' % (context.omvs_densify_path, ' '.join(config + gpu_config + extra_config)))
+                            system.run('"%s" %s' % (densify_path, ' '.join(config + gpu_config + extra_config)))
                         except system.SubprocessException as e:
                             if e.errorCode == 137 or e.errorCode == 143 or e.errorCode == 3221226505:
                                 log.ODM_WARNING("OpenMVS filtering ran out of memory, visibility checks will be skipped.")
