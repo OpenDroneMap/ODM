@@ -30,10 +30,11 @@ def get_depthmap_resolution(args, photos):
         
         if megapixels < 6:
             multiplier = 2
-        elif megapixels > 42:
+        elif megapixels > 42 and args.pc_quality != 'ultra-plus':
             multiplier = 0.5
         
         pc_quality_scale = {
+            'ultra-plus': 0.5,
             'ultra': 0.5,
             'high': 0.25,
             'medium': 0.125,

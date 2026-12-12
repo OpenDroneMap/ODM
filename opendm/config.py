@@ -460,8 +460,10 @@ def config(argv=None, parser=None):
                     metavar='<string>',
                     action=StoreValue,
                     default='medium',
-                    choices=['ultra', 'high', 'medium', 'low', 'lowest'],
-                    help=('Set point cloud quality. Higher quality generates better, denser point clouds, but requires more memory and takes longer. Each step up in quality increases processing time roughly by a factor of 4x.'
+                    choices=['ultra-plus', 'ultra', 'high', 'medium', 'low', 'lowest'],
+                    help=('Set point cloud quality. Higher quality requires more memory and processing time. '
+                          'Experimental ultra-plus removes the extra downscaling above 42 MP '
+                          '(4032 px depth maps for 8064 px images). For smaller images it matches ultra. '
                         'Can be one of: %(choices)s. Default: '
                         '%(default)s'))
 
