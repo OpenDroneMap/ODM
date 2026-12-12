@@ -92,13 +92,11 @@ def run(cmd, env_paths=[context.superbuild_bin_path], env_vars={}, packages_path
 
     p = subprocess.Popen(cmd, shell=True, env=env, start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     running_subprocesses.append(p)
-    lines = deque()
-    for line in io.TextIOWrapper(p.stdout):
+    lines = deque(maxlen=10)
+    for line in io.TextIOWrapper(p.stdout, errors='replace'):
         print(line, end="")
 
         lines.append(line.strip())
-        if len(lines) == 11:
-            lines.popleft()
 
     retcode = p.wait()
 
@@ -106,9 +104,11 @@ def run(cmd, env_paths=[context.superbuild_bin_path], env_vars={}, packages_path
         log.logger.log_json_process(cmd, retcode, list(lines))
 
     running_subprocesses.remove(p)
+    # A shell may return 128 + signal or exec the program and report
+    # -signal. OpenMVS needs the same status in either case for its fallback.
     if retcode < 0:
-        raise SubprocessException("Child was terminated by signal {}".format(-retcode), -retcode)
-    elif retcode > 0:
+        raise SubprocessException("Child was terminated by signal {}".format(-retcode), 128 - retcode)
+    if retcode > 0:
         raise SubprocessException("Child returned {}".format(retcode), retcode)
 
 
