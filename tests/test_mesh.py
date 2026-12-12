@@ -73,9 +73,11 @@ class TestMesh(unittest.TestCase):
             pc_crop_to_roi=False, optimize_disk_space=False, rerun=None, rerun_all=False,
             rerun_from=None,
         )
-        for tiled in (False, True):
-            with self.subTest(tiled=tiled):
-                folder = self.root / ("tiled" if tiled else "normal")
+        for mode in ("normal", "tiled", "tiled-skip", "killed"):
+            with self.subTest(mode=mode):
+                tiled = mode != "normal"
+                args.pc_skip_geometric = mode == "tiled-skip"
+                folder = self.root / mode
                 folder.mkdir()
                 (folder / "scene.mvs").touch()
                 tree = SimpleNamespace(opensfm=str(self.root), openmvs=str(folder),
@@ -95,15 +97,24 @@ class TestMesh(unittest.TestCase):
                         (folder / "scene_0001_dense_dense_filtered.ply").touch()
                     elif "scene_0001.mvs" in command:
                         (folder / "scene_0001_dense.ply").touch()
+                        if mode == "killed":
+                            raise system.SubprocessException("Killed during fusion", 137)
                     else:
                         raise system.SubprocessException("Out of memory", 137)
 
                 with patch.object(openmvs, "has_gpu", return_value=False), patch.object(stage, "update_progress"), \
                         patch.object(system, "run", side_effect=densify) as run:
+                    if mode == "killed":
+                        with self.assertRaises(system.SubprocessException) as error:
+                            stage.process(args, outputs)
+                        self.assertEqual(error.exception.errorCode, 137)
+                        self.assertFalse(Path(tree.openmvs_model).exists())
+                        continue
                     stage.process(args, outputs)
                 self.assertIn("--filter-point-cloud", run.call_args.args[0])
                 for call in run.call_args_list:
                     tokens = shlex.split(call.args[0])
+                    self.assertLessEqual(tokens.count("--geometric-iters"), 1)
                     self.assertEqual(tokens.count("--max-threads"), 1)
                     self.assertEqual(tokens[tokens.index("--max-threads") + 1], "8")
 

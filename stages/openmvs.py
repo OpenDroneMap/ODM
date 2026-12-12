@@ -184,15 +184,22 @@ class ODMOpenMVSStage(types.ODM_Stage):
                             '--fusion-reprojection-threshold %s' % args.pc_fusion_reprojection,
                             '--archive-type 3',
                             '--postprocess-dmaps 0',
-                            '--geometric-iters 0',
                             '-w "%s"' % depthmaps_dir,
                             '-v 0',
                         ]
+                        if not args.pc_skip_geometric:
+                            config.append('--geometric-iters 0')
 
                         try:
                             system.run('"%s" "%s" %s' % (context.omvs_densify_path, sf, ' '.join(config + gpu_config + extra_config)))
-                        except:
+                        except system.SubprocessException as e:
+                            # A killed process can leave a partial PLY. Do not merge
+                            # it or silently publish a cloud missing a whole tile.
+                            if e.errorCode != 1:
+                                raise
+                            scene_ply_files.pop()
                             log.ODM_WARNING("Sub-scene %s could not be reconstructed, skipping..." % sf)
+                            continue
 
                         if not io.file_exists(scene_ply_unfiltered):
                             scene_ply_files.pop()
