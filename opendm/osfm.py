@@ -3,6 +3,7 @@ OpenSfM related utils
 """
 
 import os, shutil, sys, json, argparse, copy
+from contextlib import nullcontext
 import yaml
 import numpy as np
 import pyproj
@@ -482,18 +483,23 @@ class OSFMContext:
         else:
             log.ODM_INFO("Already extracted cameras")
     
-    def convert_and_undistort(self, rerun=False, imageFilter=None, image_list=None, runId="nominal"):
+    def convert_and_undistort(self, rerun=False, imageFilter=None, image_list=None, runId="nominal", no_gpu=False):
         log.ODM_INFO("Undistorting %s ..." % self.opensfm_project_path)
         done_flag_file = self.path("undistorted", "%s_done.txt" % runId)
 
         if not io.file_exists(done_flag_file) or rerun:
             ds = DataSet(self.opensfm_project_path)
+            backend = nullcontext()
+            if sys.platform == 'darwin' and os.uname().machine == 'arm64':
+                from opendm.mac_undistort import mac_undistortion
+                backend = mac_undistortion(ds, no_gpu)
 
             if image_list is not None:
                 ds._set_image_list(image_list)
 
-            undistort.run_dataset(ds, "reconstruction.json", 
-                                  0, None, "undistorted", imageFilter)
+            with backend:
+                undistort.run_dataset(ds, "reconstruction.json",
+                                      0, None, "undistorted", imageFilter)
             
             self.touch(done_flag_file)
         else:

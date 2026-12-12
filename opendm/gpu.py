@@ -78,6 +78,9 @@ def has_gpu(args):
         log.ODM_INFO("Disabling GPU features (--no-gpu is set)")
         return False
 
+    if sys.platform == 'darwin':
+        log.ODM_INFO("CUDA is unavailable on macOS. Feature extraction and OpenMVS use the CPU.")
+        return False
     if sys.platform == 'win32':
         nvcuda_path = os.path.join(os.environ.get('SYSTEMROOT'), 'system32', 'nvcuda.dll')
         if os.path.isfile(nvcuda_path):

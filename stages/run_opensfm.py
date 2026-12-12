@@ -178,7 +178,7 @@ class ODMOpenSfMStage(types.ODM_Stage):
 
             undistort_pipeline.append(align_to_primary_band)
 
-        octx.convert_and_undistort(self.rerun(), undistort_callback, image_list_override)
+        octx.convert_and_undistort(self.rerun(), undistort_callback, image_list_override, no_gpu=args.no_gpu)
 
         self.update_progress(95)
 
@@ -187,7 +187,7 @@ class ODMOpenSfMStage(types.ODM_Stage):
 
             # Undistort primary band and write undistorted 
             # reconstruction.json, tracks.csv
-            octx.convert_and_undistort(self.rerun(), undistort_callback, runId='primary')
+            octx.convert_and_undistort(self.rerun(), undistort_callback, runId='primary', no_gpu=args.no_gpu)
 
         if not io.file_exists(tree.opensfm_reconstruction_nvm) or self.rerun():
             octx.run('export_visualsfm --points')
