@@ -12,7 +12,7 @@ namespace {
 constexpr char source[] =
 #include "solver-source.inc"
 ;
-static_assert(sizeof(Params)==96 && sizeof(View)==212);
+static_assert(sizeof(Params)==100 && sizeof(View)==212);
 
 struct Runtime {
     id<MTLDevice> device;
@@ -46,6 +46,7 @@ struct Runtime {
 
 bool compute(const Job& job, const Runtime& rt) {
     Params p=job.params;
+    p.tryConsensus=0;
     const size_t n=size_t(p.width)*p.height;
     if (!rt.queue || !p.views || p.views>16 || p.width<9 || p.height<9 ||
         n>INT32_MAX || n>rt.device.maxBufferLength/16 || !job.passes || job.passes>UINT32_MAX-6u ||
@@ -131,6 +132,9 @@ bool compute(const Job& job, const Runtime& rt) {
     const unsigned propagateOnly = job.params.iteration ? 6 : 3;
     for (unsigned pass=0; pass<job.passes+propagateOnly; ++pass, ++p.iteration) {
         if (pass==job.passes) p.randomIters=0;
+        // Use a four-plane candidate only once nearby estimates have settled,
+        // in the last three deterministic sweeps of a geometric solve.
+        p.tryConsensus=job.params.iteration>0 && pass>=job.passes+propagateOnly-3;
         // Completion of each command makes the previous parity visible.
         for (p.parity=0;p.parity<2;++p.parity)
             if (!dispatch(rt.refine,(p.width+1)/2)) return false;

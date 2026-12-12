@@ -67,6 +67,20 @@ class DepthChecks(unittest.TestCase):
                 with self.subTest(mode=mode, data=data), self.assertRaises(RuntimeError):
                     benchmark.verify_backend(log, mode, 1)
 
+    def test_fusion_checks_reject_mixed_or_fallback_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "run.txt"
+            line = b"Metal fusion reduced 150 of 150 accepted points"
+            log.write_bytes(line)
+            benchmark.verify_backend(log, "cpu", 1, fusion=True)
+            with self.assertRaises(RuntimeError):
+                benchmark.verify_backend(log, "cpu", 1)
+            for bad in [b"", line + line, line.replace(b"150 of", b"90 of"),
+                        line + b"Metal fusion fallback to CPU"]:
+                log.write_bytes(bad)
+                with self.assertRaises(RuntimeError):
+                    benchmark.verify_backend(log, "cpu", 1, fusion=True)
+
     def test_audit_summary(self):
         def mock_run(cmd, *, cwd, stdout, **kwargs):
             for phase in (-1, -1, -1, 0, 1):

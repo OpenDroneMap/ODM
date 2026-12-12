@@ -14,6 +14,7 @@ struct Params {
     float minVariance, geometryWeight, depthRatio, angle1;
     float angle2, smoothDepth, smoothNormal, smoothBonus;
     float fx, fy, cx, cy;
+    U32 tryConsensus;
 };
 struct View {
     U32 width, height, offset, hasDepth;

@@ -128,6 +128,27 @@ kernel void refine(SEARCH_INPUTS) {
         }
     }
 
+    // Predict the same center from nearby planes. All four
+    // directions must agree in angle and depth. This is an extra
+    // hypothesis scored against the images, never an output smoothing pass.
+    float4 consensus(0.f);
+    uint count = 0;
+    if (p.tryConsensus && neighbors.count == 4u) {
+        // Cap the relative depth band at 0.8% even on coarse grids.
+        const float limit = clamp(5.f / p.fx, .0015f, .008f) * best.w;
+        for (uint k = 0; k < neighbors.count; ++k) {
+            float3 n = neighbors.planes[k].xyz;
+            float denom = dot(n, r);
+            if (denom > -.01f || dot(best.xyz, n) < .9f)
+                continue;
+            float z = dot(n, neighbors.points[k]) / denom;
+            if (abs(z - best.w) > limit || z < p.dMin || z >= p.dMax)
+                continue;
+            consensus += float4(n, z);
+            ++count;
+        }
+    }
+
     // One score call site keeps the bilateral multi-view shader compact.
     // Propagate, restart weak estimates globally, then perturb locally.
     uint rng = (i ^ p.seed) + (p.iteration + 1u) * 0x9e3779b9u;
@@ -152,6 +173,8 @@ kernel void refine(SEARCH_INPUTS) {
             if (scores[k] >= p.thKeep || planes[k].w <= 0.f)
                 continue;
             candidate = propagate(planes[k], ray(q, p), r, q.x == xy.x, p);
+        } else if (j == sources && count == 4u) {
+            candidate = float4(normalize(consensus.xyz), consensus.w / float(count));
         } else if (cost >= restart) {
             if (globalCount++ >= p.randomIters)
                 break;

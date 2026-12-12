@@ -6,14 +6,15 @@ index 8a75c78..7570d2d 100644
 +TARGET_SOURCES(MVS PRIVATE "${ODM_METAL_OBJECT}")
 +TARGET_LINK_LIBRARIES(MVS PUBLIC "-framework Foundation" "-framework Metal")
 diff --git a/libs/MVS/SceneDensify.cpp b/libs/MVS/SceneDensify.cpp
-index 4e4bcb4..b2a1470 100644
+index 4e4bcb4..652eb7f 100644
 --- a/libs/MVS/SceneDensify.cpp
 +++ b/libs/MVS/SceneDensify.cpp
-@@ -36,0 +37,3 @@
+@@ -36,0 +37,4 @@
 +#include "bridge.hpp"
++#include "fusion.hpp"
 +
 +extern "C" bool odm_depth_weights(const float*, void*, uint32_t, uint32_t, size_t);
-@@ -569 +572,24 @@ bool DepthMapsData::EstimateDepthMap(IIndex idxImage, int nGeometricIter)
+@@ -569 +573,24 @@ bool DepthMapsData::EstimateDepthMap(IIndex idxImage, int nGeometricIter)
 -		weightMap0.resize(size.area()-(size.width+1)*DepthEstimator::nSizeHalfWindow);
 +		const auto cacheLength=size.area()-(size.width+1)*DepthEstimator::nSizeHalfWindow;
 +		const char* mode=std::getenv("ODM_METAL_DEPTH");
@@ -39,7 +40,7 @@ index 4e4bcb4..b2a1470 100644
 +				std::fprintf(stderr, "Metal depth fallback to CPU at %dx%d\n", size.width, size.height);
 +			}
 +		}
-@@ -588,0 +615,16 @@ bool DepthMapsData::EstimateDepthMap(IIndex idxImage, int nGeometricIter)
+@@ -588,0 +616,16 @@ bool DepthMapsData::EstimateDepthMap(IIndex idxImage, int nGeometricIter)
 +		if (solve) {
 +			DepthEstimator estimator(iterBegin, depthData, idxPixel, weightMap0, coords);
 +			estimator.lowResDepthMap = currentSizeResDepthMap;
@@ -56,3 +57,47 @@ index 4e4bcb4..b2a1470 100644
 +			if (!audit) weightMap0.resize(cacheLength);
 +		}
 +
+@@ -1373,0 +1417 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
++	MetalFusion fusion(scene.images,pointcloud,bEstimateNormal && bEstimateColor);
+@@ -1497,0 +1542 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
++				if (fusion.active()) fusion.add(idxImage,x,depth,float(confidence),normal);
+@@ -1530,6 +1575,10 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+-							X += imageDataB.camera.TransformPointI2W(Point3(Point2f(xB),depthB))*REAL(confidenceB);
+-							if (bEstimateColor)
+-								C += Cast<float>(imageDataB.image(xB))*confidenceB;
+-							if (bEstimateNormal)
+-								N += normalB*confidenceB;
+-							confidence += confidenceB;
++							if (fusion.active()) {
++								fusion.add(idxImageB,xB,depthB,confidenceB,normalB);
++							} else {
++								X += imageDataB.camera.TransformPointI2W(Point3(Point2f(xB),depthB))*REAL(confidenceB);
++								if (bEstimateColor)
++									C += Cast<float>(imageDataB.image(xB))*confidenceB;
++								if (bEstimateNormal)
++									N += normalB*confidenceB;
++								confidence += confidenceB;
++							}
+@@ -1544,0 +1594 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
++					if (fusion.active()) fusion.discard();
+@@ -1558,7 +1608,11 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+-					const REAL nrm(REAL(1)/confidence);
+-					point = X*nrm;
+-					ASSERT(ISFINITE(point));
+-					if (bEstimateColor)
+-						pointcloud.colors.emplace_back((C*(float)nrm).cast<uint8_t>());
+-					if (bEstimateNormal)
+-						pointcloud.normals.emplace_back(normalized(N*(float)nrm));
++					if (fusion.active()) {
++						fusion.accept();
++					} else {
++						const REAL nrm(REAL(1)/confidence);
++						point = X*nrm;
++						ASSERT(ISFINITE(point));
++						if (bEstimateColor)
++							pointcloud.colors.emplace_back((C*(float)nrm).cast<uint8_t>());
++						if (bEstimateNormal)
++							pointcloud.normals.emplace_back(normalized(N*(float)nrm));
++					}
+@@ -1580,0 +1635 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
++	fusion.finish();

@@ -20,7 +20,7 @@ EXE = ROOT / "build" / "DensifyPointCloud"
 MODES = {"cpu": "0", "solve": "solve", "weights": "1", "audit": "audit"}
 
 
-def verify_backend(log, backend, maps):
+def verify_backend(log, backend, maps, fusion=False):
     """Require the pinned configuration's entire sequence, including geometry."""
     info = log.read_bytes()
     # OpenMVS writes progress to the same stream, sometimes without a newline.
@@ -36,6 +36,10 @@ def verify_backend(log, backend, maps):
     runs = sum(expected.values())
     weights = 5*maps if backend == "weights" else 0
     audits = runs if backend == "audit" else 0
+    reductions = re.findall(rb"Metal fusion reduced ([1-9]\d*) of ([1-9]\d*) accepted points", info)
+    if (b"Metal fusion fallback" in info or len(reductions) != int(fusion)
+            or any(done != total for done, total in reductions)):
+        raise RuntimeError(f"Unexpected or incomplete Metal fusion. Check {log}")
     if (b"Metal depth fallback" in info or solves != expected or
             records != (runs, weights, audits) or
             len(re.findall(rb"Metal frozen scores count=[1-9]\d*\b", info)) != audits):
@@ -44,7 +48,7 @@ def verify_backend(log, backend, maps):
     return runs + weights
 
 
-def run(scene, directory, level, workers, backend):
+def run(scene, directory, level, workers, backend, fusion=False):
     directory.mkdir()
     config = directory / "Densify.ini"
     config.write_text("Optimize = 7\nMin Views Filter = 1\n")
@@ -57,7 +61,8 @@ def run(scene, directory, level, workers, backend):
         "--postprocess-dmaps", "7", "--archive-type", "3", "--max-threads", str(workers),
         "--cuda-device", "-2", "--tower-mode", "3", "--up-axis", "2", "-v", "0",
     ]
-    env = dict(os.environ, ODM_METAL_DEPTH=MODES[backend], OMP_NUM_THREADS=str(workers))
+    env = dict(os.environ, ODM_METAL_DEPTH=MODES[backend], ODM_METAL_FUSION="1" if fusion else "0",
+               OMP_NUM_THREADS=str(workers))
     log = directory / "run.txt"
     with log.open("wb") as out:
         start = time.monotonic()
@@ -66,12 +71,12 @@ def run(scene, directory, level, workers, backend):
     maps = sum(path.is_file() for path in directory.glob("*.dmap"))
     if not maps or not (directory / "scene_dense.ply").is_file():
         raise RuntimeError(f"Missing depth maps or cloud. Check {log}")
-    count = verify_backend(log, backend, maps)
+    count = verify_backend(log, backend, maps, fusion)
     with (directory / "scene_dense.ply").open("rb") as src:
         cloud = re.search(rb"(?m)^element vertex ([1-9]\d*)\s*$", src.read(4096))
     if not cloud:
         raise RuntimeError(f"Missing or empty cloud vertex list. Check {log}")
-    result = dict(run=directory.name, backend=backend, seconds=elapsed,
+    result = dict(run=directory.name, backend=backend, metal_fusion=fusion, seconds=elapsed,
                   metal_stages=count, maps=maps, points=int(cloud[1]))
     if backend == "audit":
         samples = re.findall(
@@ -96,6 +101,8 @@ def main():
     parser.add_argument("--backend", choices=["solve", "weights", "audit"], default="solve",
                         help="Metal solve (default), patch weights only, or solve with CPU score checks")
     args = parser.parse_args()
+    parser.add_argument("--metal-fusion", action="store_true",
+                        help="Also combine accepted view contributions on Metal during GPU trials")
     if os.environ.get("ODM_NO_GPU"):
         parser.error("ODM_NO_GPU is set. Skipping the Metal benchmark.")
     if not EXE.is_file() or not args.scene.is_file() or args.workers < 1:
@@ -105,7 +112,8 @@ def main():
     runs = []
     for name in ("cpu-1", "metal-1", "metal-2", "cpu-2"):
         backend = args.backend if name.startswith("metal") else "cpu"
-        entry = run(args.scene.resolve(), root / name, args.level, args.workers, backend)
+        entry = run(args.scene.resolve(), root / name, args.level, args.workers, backend,
+                    fusion=args.metal_fusion and backend != "cpu")
         print(entry, flush=True)
         runs.append(entry)
         (root / "timings.json").write_text(json.dumps(runs, indent=2) + "\n")

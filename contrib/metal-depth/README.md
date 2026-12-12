@@ -1,15 +1,29 @@
-# Metal depth-map experiment
+# Metal depth estimation and point fusion
 
-This is a standalone macOS benchmark for ODM's pinned OpenMVS v2.4.0-odm.2.
-It does not replace the normal DensifyPointCloud executable. No setting in
-the production ODM command is changed.
+This optional macOS executable targets ODM's pinned OpenMVS v2.4.0-odm.2.
+Use `--metal-depth` and/or `--metal-fusion` on the
+[normal ODM command](../../docs/apple-silicon.md), or run the separate
+benchmark below. The standard DensifyPointCloud installation stays in place.
 
 The experimental solver runs the per-pixel PatchMatch search in Metal.
 The CPU prepares the scene, cameras, masks and resolution pyramid. The GPU
 computes bilateral patch weights, scores candidate planes against multiple
 views, propagates estimates, refines depth and normals, checks geometric
 consistency and converts the final matching costs to confidence. The CPU
-still filters and fuses the resulting maps and writes the point cloud.
+filters the resulting maps and writes the point cloud.
+
+In the last three geometric propagation sweeps, four agreeing neighbors can
+propose an additional local plane. Tests on projected depth and normal
+agreement limit proposals near discontinuities. Every proposal must improve
+the multiview score. There is no postprocessing blur.
+
+With `--metal-fusion`, OpenMVS retains the sequential ownership, visibility,
+occlusion and track decisions. Metal backprojects the accepted observations
+and reduces the weighted positions, normals and colors in batches. The
+reduction uses a local origin to limit single-precision error. Expect small
+rounding differences. This path requires the `fuse` filter and color and
+normal data. A failure leaves the current and subsequent batches on the
+CPU. Check the `Metal fusion reduced` count and look for fallback warnings.
 
 The GPU processes alternating checkerboard colors instead of the CPU's
 zigzag order. Neighbor reads always cross colors. The first search step
@@ -52,7 +66,9 @@ inverted image to verify geometric penalties, aggregation and the effect
 of a coarse depth prior in low-contrast areas.
 
 The standalone binary uses the CPU when launched directly with no mode
-set. Use the benchmark driver below to select a path.
+set. Use the benchmark driver below to select a path. Add `--metal-fusion`
+to include the optional GPU reduction on Metal trials. Internally this
+sets `ODM_METAL_FUSION=1` for the accelerated executable.
 
 | Driver option | Binary environment value for `ODM_METAL_DEPTH` | Work on the GPU |
 | --- | --- | --- |
