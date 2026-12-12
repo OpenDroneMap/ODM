@@ -75,6 +75,8 @@ class ODMLogger:
 
     def log_json_stage_run(self, name, start_time):
         if self.json is not None:
+            # Pipeline stages run sequentially, so the next start closes the previous stage.
+            self._finish_json_stage(start_time)
             self.json['stages'].append({
                 'name': name,
                 'startTime': start_time.isoformat(),
@@ -115,13 +117,14 @@ class ODMLogger:
             end_time = datetime.datetime.now()
             self.json['endTime'] = end_time.isoformat()
             self.json['totalTime'] = round((end_time - self.start_time).total_seconds(), 2)
+            self._finish_json_stage(end_time)
 
-            if self.json['stages']:
-                last_stage = self.json['stages'][-1]
-                last_stage['endTime'] = end_time.isoformat()
-                # NOTE use Z replacement for Python < 3.11. Python 3.11+ dosesn't need this
-                start_time = datetime.datetime.fromisoformat(last_stage['startTime'].replace("Z", "+00:00"))
-                last_stage['totalTime'] = round((end_time - start_time).total_seconds(), 2)
+    def _finish_json_stage(self, end_time):
+        if self.json['stages']:
+            last_stage = self.json['stages'][-1]
+            last_stage['endTime'] = end_time.isoformat()
+            start_time = datetime.datetime.fromisoformat(last_stage['startTime'].replace("Z", "+00:00"))
+            last_stage['totalTime'] = round((end_time - start_time).total_seconds(), 2)
             
     def info(self, msg):
         self.log(DEFAULT, msg, "INFO")
