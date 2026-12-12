@@ -30,6 +30,12 @@ class OSFMContext:
         self.opensfm_project_path = opensfm_project_path
     
     def run(self, command):
+        if command == 'detect_features' and os.environ.get("ODM_METAL_FEATURES") == "1":
+            import shlex
+            from opendm import mac_features
+            if mac_features.enabled():
+                return system.run(shlex.join([sys.executable, "-I", "-B", mac_features.__file__,
+                                              command, self.opensfm_project_path]))
         osfm_bin = os.path.join(context.opensfm_path, 'bin', 'opensfm')
         system.run('"%s" %s "%s"' %
                     (osfm_bin, command, self.opensfm_project_path))
