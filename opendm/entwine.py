@@ -64,7 +64,7 @@ def build_untwine(input_point_cloud_files, tmpdir, output_path, max_concurrency=
 
 def build_copc(input_point_cloud_files, output_file, convert_rgb_8_to_16=False):
     if len(input_point_cloud_files) == 0:
-        logger.ODM_WARNING("Cannot build COPC, no input files")
+        log.ODM_WARNING("Cannot build COPC, no input files")
         return
 
     base_path, ext = os.path.splitext(output_file)

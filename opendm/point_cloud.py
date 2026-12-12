@@ -105,7 +105,11 @@ def filter(input_point_cloud, output_point_cloud, output_stats, standard_deviati
             f.write(as_geojson(boundary))
         args.append('--boundary "%s"' % boundary_json_file)
 
-    system.run('"%s" %s' % (context.fpcfilter_path, " ".join(args)))
+    try:
+        system.run('"%s" %s' % (context.fpcfilter_path, " ".join(args)))
+    finally:
+        if boundary is not None and os.path.isfile(boundary_json_file):
+            os.remove(boundary_json_file)
 
     if not os.path.exists(output_point_cloud):
         log.ODM_WARNING("{} not found, filtering has failed.".format(output_point_cloud))
@@ -252,8 +256,8 @@ def fast_merge_ply(input_point_cloud_files, output_file):
                     if i > 100:
                         raise IOError("Cannot find end_header field. Invalid PLY?")
                 
-                # Write fields
-                out.write(fin.read())
+                # Keep memory bounded when merging multi-gigabyte OpenMVS tiles.
+                shutil.copyfileobj(fin, out, length=1024 * 1024)
     
     return output_file
 
@@ -286,7 +290,8 @@ def post_point_cloud_steps(args, tree, rerun=False):
                                 args.smrf_scalar, 
                                 args.smrf_slope, 
                                 args.smrf_threshold, 
-                                args.smrf_window
+                                args.smrf_window,
+                                args.smrf_cell
                             )
 
             log.ODM_INFO("Classifying {} using OpenPointClass (2/2)".format(tree.odm_georeferencing_model_laz))
@@ -294,6 +299,8 @@ def post_point_cloud_steps(args, tree, rerun=False):
 
             with open(pc_classify_marker, 'w') as f:
                 f.write('Classify: smrf\n')
+                if args.smrf_cell is not None:
+                    f.write('Cell: {}\n'.format(args.smrf_cell))
                 f.write('Scalar: {}\n'.format(args.smrf_scalar))
                 f.write('Slope: {}\n'.format(args.smrf_slope))
                 f.write('Threshold: {}\n'.format(args.smrf_threshold))

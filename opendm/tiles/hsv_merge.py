@@ -120,6 +120,7 @@ where src_color is a RGB or RGBA dataset,
 # 	Mainline
 # =============================================================================
 
+gdal.UseExceptions()
 argv = gdal.GeneralCmdLineProcessor( sys.argv )
 if argv is None:
     sys.exit( 0 )

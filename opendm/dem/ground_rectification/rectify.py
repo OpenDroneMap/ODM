@@ -149,6 +149,6 @@ if __name__ == '__main__':
     if args.reclassify_plan is None and args.extend_plan is None:
         raise Exception("Please set a reclassifying or extension plan. Otherwise there is nothing for me to do.")
 
-    run(input=args.input, reclassify_plan=args.reclassify_plan, reclassify_threshold=args.reclassify_threshold, \
+    run_rectification(input=args.input, reclassify_plan=args.reclassify_plan, reclassify_threshold=args.reclassify_threshold, \
         extend_plan=args.extend_plan, extend_grid_distance=args.extend_grid_distance, \
         output=args.output, min_points=args.min_points, min_area=args.min_area, debug=False)

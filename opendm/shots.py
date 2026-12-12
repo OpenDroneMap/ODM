@@ -7,6 +7,18 @@ from osgeo import gdal
 import numpy as np
 import cv2
 
+def has_gps_accuracy(shot):
+    """Read OpenSfM's per-axis GPS uncertainty or its legacy scalar DOP."""
+    accuracy = shot.get('gps_accuracy')
+    if accuracy is None:
+        accuracy = [shot.get('gps_dop')]
+    elif not isinstance(accuracy, (list, tuple)) or len(accuracy) != 3:
+        return False
+
+    # 999999 denotes unknown GPS accuracy in older reconstructions.
+    return all(type(v) in (int, float) and 0 <= v < 999999 for v in accuracy)
+
+
 def get_rotation_matrix(rotation):
     """Get rotation as a 3x3 matrix."""
     return cv2.Rodrigues(rotation)[0]

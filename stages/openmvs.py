@@ -71,7 +71,6 @@ class ODMOpenMVSStage(types.ODM_Stage):
                 '--dense-config-file "%s"' % densify_ini_file,
                 "--max-resolution %s" % int(outputs['undist_image_max_size']),
                 "--min-resolution %s" % min_resolution,
-                "--max-threads %s" % args.max_concurrency,
                 "--number-views-fuse %s" % number_views_fuse,
                 "--fusion-filter %s" % fusion_filter,
                 "--fusion-depth-diff-threshold %s" % args.pc_fusion_depth_diff,
@@ -94,6 +93,7 @@ class ODMOpenMVSStage(types.ODM_Stage):
             # every invocation, so these go to the split, fuse and filter calls too.
             # tower-mode 4, the 2.4.0 default, appends synthetic tower points to the cloud.
             extra_config = [
+                "--max-threads %s" % args.max_concurrency,
                 "--tower-mode 3",
                 "--up-axis 2",
             ]
@@ -147,7 +147,6 @@ class ODMOpenMVSStage(types.ODM_Stage):
 
                 config = [
                     "--sub-scene-area 660000", # 8000
-                    "--max-threads %s" % args.max_concurrency,
                     '-w "%s"' % depthmaps_dir, 
                     "-v 0",
                 ]
@@ -183,18 +182,24 @@ class ODMOpenMVSStage(types.ODM_Stage):
                             '--fusion-filter %s' % fusion_filter,
                             '--fusion-depth-diff-threshold %s' % args.pc_fusion_depth_diff,
                             '--fusion-reprojection-threshold %s' % args.pc_fusion_reprojection,
-                            '--max-threads %s' % args.max_concurrency,
                             '--archive-type 3',
                             '--postprocess-dmaps 0',
-                            '--geometric-iters 0',
                             '-w "%s"' % depthmaps_dir,
                             '-v 0',
                         ]
+                        if not args.pc_skip_geometric:
+                            config.append('--geometric-iters 0')
 
                         try:
                             system.run('"%s" "%s" %s' % (context.omvs_densify_path, sf, ' '.join(config + gpu_config + extra_config)))
-                        except:
+                        except system.SubprocessException as e:
+                            # A killed process can leave a partial PLY. Do not merge
+                            # it or silently publish a cloud missing a whole tile.
+                            if e.errorCode != 1:
+                                raise
+                            scene_ply_files.pop()
                             log.ODM_WARNING("Sub-scene %s could not be reconstructed, skipping..." % sf)
+                            continue
 
                         if not io.file_exists(scene_ply_unfiltered):
                             scene_ply_files.pop()

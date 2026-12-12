@@ -1,12 +1,5 @@
 from vmem import virtual_memory
-import os
-import sys
-try:
-    import Queue as queue
-except:
-    import queue
-import threading
-import time
+from concurrent.futures import ThreadPoolExecutor
 from opendm import log
 
 def get_max_memory(minimum = 5, use_at_most = 0.5):
@@ -29,75 +22,26 @@ def get_total_memory():
     return virtual_memory().total
 
 def parallel_map(func, items, max_workers=1, single_thread_fallback=True):
-    """
-    Our own implementation for parallel processing
-    which handles gracefully CTRL+C and reverts to 
-    single thread processing in case of errors
-    :param items list of objects
-    :param func function to execute on each object
-    """
-    global error
-    error = None
+    """Drain the workers on failure and only retry unfinished items."""
+    if max_workers <= 1:
+        for item in items:
+            func(item)
+        return
 
-    def process_one(q):
-        func(q)
+    # Record successes so a failure never forces duplicate writes. In the
+    # previous queue implementation all workers could exit with work pending.
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        jobs = [(pool.submit(func, item), item) for item in items]
 
-    def worker():
-        global error
-
-        while True:
-            (num, q) = pq.get()
-            if q is None or error is not None:
-                pq.task_done()
-                break
-
-            try:
-                process_one(q)
-            except Exception as e:
-                error = e
-            finally:
-                pq.task_done()
-
-    if max_workers > 1:
-        use_single_thread = False
-        pq = queue.PriorityQueue()
-        threads = []
-        for i in range(max_workers):
-            t = threading.Thread(target=worker)
-            t.start()
-            threads.append(t)
-
-        i = 1
-        for t in items:
-            pq.put((i, t))
-            i += 1
-
-        def stop_workers():
-            for i in range(len(threads)):
-                pq.put((-1, None))
-            for t in threads:
-                t.join()
-
-        # block until all tasks are done
+    failed = []
+    for job, item in jobs:
         try:
-            while pq.unfinished_tasks > 0:
-                time.sleep(0.5)
-        except KeyboardInterrupt:
-            print("CTRL+C terminating...")
-            stop_workers()
-            sys.exit(1)
-
-        stop_workers()
-
-        if error is not None and single_thread_fallback:
-            # Try to reprocess using a single thread
-            # in case this was a memory error
-            log.ODM_WARNING("Failed to run process in parallel, retrying with a single thread...")
-            use_single_thread = True
-    else:
-        use_single_thread = True
-
-    if use_single_thread:
-        # Boring, single thread processing
-        for q in items:
-            process_one(q)
+            job.result()
+        except Exception:
+            if not single_thread_fallback:
+                raise
+            failed.append(item)
+    if failed:
+        log.ODM_WARNING("Retrying %d failed tasks with one thread" % len(failed))
+        for item in failed:
+            func(item)

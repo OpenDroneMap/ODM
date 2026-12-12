@@ -3,11 +3,10 @@ import numpy as np
 import json
 import rasterio
 from osgeo import gdal
-from datetime import datetime
+from datetime import datetime, timezone
 
 from opendm import log
 from opendm.photo import find_largest_photo_dims, find_mean_utc_time
-from osgeo import gdal
 from opendm.arghelpers import double_quote
 
 class NumpyEncoder(json.JSONEncoder):
@@ -30,10 +29,11 @@ def get_depthmap_resolution(args, photos):
         
         if megapixels < 6:
             multiplier = 2
-        elif megapixels > 42:
+        elif megapixels > 42 and args.pc_quality != 'ultra-plus':
             multiplier = 0.5
         
         pc_quality_scale = {
+            'ultra-plus': 0.5,
             'ultra': 0.5,
             'high': 0.25,
             'medium': 0.125,
@@ -125,7 +125,9 @@ def add_raster_meta_tags(raster, reconstruction, tree, embed_gcp_meta=True):
             mean_capture_time = find_mean_utc_time(reconstruction.photos)
             mean_capture_dt = None
             if mean_capture_time is not None:
-                mean_capture_dt = datetime.fromtimestamp(mean_capture_time).strftime('%Y:%m:%d %H:%M:%S') + '+00:00'
+                # Do not apply the processing computer's timezone to camera
+                # timestamps. TIFF DateTime carries no UTC offset.
+                mean_capture_dt = datetime.fromtimestamp(mean_capture_time, timezone.utc).strftime('%Y:%m:%d %H:%M:%S')
 
             log.ODM_INFO("Adding TIFFTAGs to {}".format(raster))
             with rasterio.open(raster, 'r+') as rst:
@@ -144,10 +146,10 @@ def add_raster_meta_tags(raster, reconstruction, tree, embed_gcp_meta=True):
                     with open(gcp_gml_export_file) as f:
                         gcp_xml = f.read()
 
-                    ds = gdal.Open(raster)
+                    ds = gdal.Open(raster, gdal.GA_Update)
                     if ds is not None:
-                        if ds.GetMetadata('xml:GROUND_CONTROL_POINTS') is None or self.rerun():
-                            ds.SetMetadata(gcp_xml, 'xml:GROUND_CONTROL_POINTS')
+                        if not ds.GetMetadata('xml:GROUND_CONTROL_POINTS'):
+                            ds.SetMetadata([gcp_xml], 'xml:GROUND_CONTROL_POINTS')
                             ds = None
                             log.ODM_INFO("Wrote xml:GROUND_CONTROL_POINTS metadata to %s" % raster)
                         else:

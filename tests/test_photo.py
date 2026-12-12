@@ -24,6 +24,24 @@ class TestPhoto(unittest.TestCase):
         self.assertEqual(photo.pitch, 40)
         self.assertEqual(photo.roll, 0)
 
+    def test_camera_yaw_prefers_valid_gimbal_metadata(self):
+        p = ODM_Photo.__new__(ODM_Photo)
+        for value, expected in (("0", 0.), ("15.2", 15.2), ("", 25.), ("nan", 25.), (None, 25.)):
+            p.yaw = None
+            p.set_camera_yaw({'@drone-dji:GimbalYawDegree': value,
+                              '@drone-dji:FlightYawDegree': '25'})
+            self.assertEqual(p.yaw, expected)
+
+    def test_nadir_yaw_uses_local_north(self):
+        p = ODM_Photo.__new__(ODM_Photo)
+        p.pitch = p.roll = p.altitude = 0.
+        p.yaw = 90.
+        for p.latitude, p.longitude in [(40., 45.), (-35., 150.), (40., -70.)]:
+            p.compute_opk()
+            self.assertAlmostEqual(p.omega, 0., delta=.02)
+            self.assertAlmostEqual(p.phi, 0., delta=.02)
+            self.assertAlmostEqual(p.kappa, -90., delta=.02)
+
     def _gps_std(self, xy_stddev, z_stddev, gps_accuracy=None):
         # Return the gps block to_opensfm_exif() builds for the given stored stddev.
         photo = ODM_Photo("tests/assets/test_0001.jxl")

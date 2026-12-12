@@ -4,7 +4,7 @@ import numpy as np
 import math
 from functools import lru_cache
 from opendm import log
-from opendm.shots import get_origin
+from opendm.shots import get_origin, has_gps_accuracy
 from scipy import spatial
 
 def rounded_gsd(reconstruction_json, default_value=None, ndigits=0, ignore_gsd=False):
@@ -56,15 +56,15 @@ def image_scale_factor(target_resolution, reconstruction_json, gsd_error_estimat
     """
     gsd = opensfm_reconstruction_average_gsd(reconstruction_json, use_all_shots=has_gcp)
 
-    if gsd is not None and target_resolution > 0:
-        gsd = gsd * (1 + gsd_error_estimate)
-        isf = min(1.0, abs(gsd) / target_resolution)
-        ret = 0.5
-        while ret >= isf:
-            ret /= 2.0
-        return ret * 2.0
-    else:
+    if gsd is None or target_resolution <= 0:
         return 1.0
+    isf = abs(gsd * (1 + gsd_error_estimate)) / target_resolution
+    if not isf:
+        return 1.0
+    scale = 1.0
+    while scale / 2 >= isf:
+        scale /= 2
+    return scale
 
 
 def cap_resolution(resolution, reconstruction_json, gsd_error_estimate = 0.1, gsd_scaling = 1.0, ignore_gsd=False,
@@ -103,51 +103,51 @@ def opensfm_reconstruction_average_gsd(reconstruction_json, use_all_shots=False)
     """
     Computes the average Ground Sampling Distance of an OpenSfM reconstruction.
     :param reconstruction_json path to OpenSfM's reconstruction.json
-    :return Ground Sampling Distance value (cm / pixel) or None if 
-        a GSD estimate cannot be compute
+    :return Ground sampling distance in cm/pixel, or None if unknown.
     """
     if not os.path.isfile(reconstruction_json):
-        raise IOError(reconstruction_json + " does not exist.")
+        raise IOError("%s does not exist." % reconstruction_json)
 
     with open(reconstruction_json) as f:
         data = json.load(f)
 
-    reconstruction = data[0]
-    points = np.array([reconstruction['points'][pointId]['coordinates'] for pointId in reconstruction['points']])
-    tdpoints = points.copy()
-    tdpoints[:,2] = 0
-    tree = spatial.cKDTree(tdpoints)
-    
-    gsds = []
-    for shotImage in reconstruction['shots']:
-        shot = reconstruction['shots'][shotImage]
-        if use_all_shots or shot.get('gps_dop', 999999) < 999999:
-            camera = reconstruction['cameras'][shot['camera']]
-            shot_origin = get_origin(shot)
-            shot_height = shot_origin[2]
-            focal_ratio = camera.get('focal', camera.get('focal_x'))
-            if not focal_ratio:
-                log.ODM_WARNING("Cannot parse focal values from %s. This is likely an unsupported camera model." % reconstruction_json)
-                return None
-            
-            shot_origin[2] = 0
-            distances, neighbors = tree.query(
-                shot_origin, k=9
-            )
+    if not data or not data[0].get('points'):
+        return None
 
-            if len(distances) > 0:
-                ground_height = np.median(points[neighbors][:,2])
-                gsds.append(calculate_gsd_from_focal_ratio(focal_ratio, 
-                                                            shot_height - ground_height, 
-                                                            camera['width']))
-    
-    if len(gsds) > 0:
-        mean = np.mean(gsds)
-        if mean < 0:
-            log.ODM_WARNING("Negative GSD estimated, this might indicate a flipped Z-axis.")
-        return abs(mean)
-    
-    return None
+    reconstruction = data[0]
+    points = np.array([p['coordinates'] for p in reconstruction['points'].values()])
+    points = points[np.isfinite(points).all(axis=1)]
+    if not len(points):
+        return None
+    tree = spatial.cKDTree(points[:, :2])
+
+    gsds = []
+    for shot in reconstruction['shots'].values():
+        if not use_all_shots and not has_gps_accuracy(shot):
+            continue
+
+        camera = reconstruction['cameras'][shot['camera']]
+        focal_ratio = camera.get('focal', camera.get('focal_x'))
+        if not focal_ratio or not camera.get('width'):
+            log.ODM_WARNING("Missing focal length or image width in %s" % reconstruction_json)
+            continue
+
+        origin = get_origin(shot)
+        if not np.isfinite(origin).all():
+            continue
+        # A query for more points than exist returns out-of-range indices.
+        _, neighbors = tree.query(origin[:2], k=min(9, len(points)))
+        height = origin[2] - np.median(points[neighbors, 2])
+        value = calculate_gsd_from_focal_ratio(focal_ratio, height, camera['width'])
+        if value and np.isfinite(value):
+            gsds.append(value)
+
+    if not gsds:
+        return None
+    mean = float(np.mean(gsds))
+    if mean < 0:
+        log.ODM_WARNING("Negative GSD estimated, this might indicate a flipped Z-axis.")
+    return abs(mean) if mean else None
 
 def calculate_gsd(sensor_width, flight_height, focal_length, image_width):
     """
@@ -162,7 +162,7 @@ def calculate_gsd(sensor_width, flight_height, focal_length, image_width):
     >>> calculate_gsd(13.2, 100, 0, 2000)
     >>> calculate_gsd(13.2, 100, 8.8, 0)
     """
-    if sensor_width != 0:
+    if sensor_width != 0 and focal_length != 0:
         return calculate_gsd_from_focal_ratio(focal_length / sensor_width, 
                                                 flight_height, 
                                                 image_width)

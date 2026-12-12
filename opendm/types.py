@@ -436,7 +436,9 @@ class ODM_Stage:
                      (self.args.rerun_all) or \
                      (self.args.rerun_from is not None and self.name in self.args.rerun_from)
     
-    def run(self, outputs = {}):
+    def run(self, outputs=None):
+        if outputs is None:
+            outputs = {}
         start_time = system.now_raw()
         log.logger.log_json_stage_run(self.name, start_time)
 

@@ -18,13 +18,12 @@ def classify(point_cloud, max_threads=8):
         if model is not None:
             run('pcclassify "%s" "%s" "%s" -u -s 2,64' % (point_cloud, tmp_output, model), env_vars={'OMP_NUM_THREADS': max_threads})
             
-            if os.path.isfile(tmp_output):
-                os.remove(point_cloud)
-                os.rename(tmp_output, point_cloud)
+            if os.path.isfile(tmp_output) and os.path.getsize(tmp_output):
+                os.replace(tmp_output, point_cloud)
             else:
-                log.ODM_WARNING("Cannot classify using OpenPointClass (no output generated)")
+                log.ODM_WARNING("OpenPointClass produced no output. Keeping the ground classification.")
         else:
-            log.ODM_WARNING("Cannot download/access model from %s" % (model_url))
+            log.ODM_WARNING("OpenPointClass model unavailable. Keeping the ground classification.")
 
     except Exception as e:
         log.ODM_WARNING("Cannot classify using OpenPointClass: %s" % str(e))

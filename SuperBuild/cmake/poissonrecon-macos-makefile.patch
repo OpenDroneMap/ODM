@@ -1,5 +1,5 @@
 diff --git a/Makefile.macos b/Makefile.macos
-index e99ca4a..75ca3f1 100644
+index e99ca4a..c2e6e0c 100644
 --- a/Makefile.macos
 +++ b/Makefile.macos
 @@ -16,8 +16,9 @@ AV_SOURCE=AdaptiveTreeVisualization.cpp
@@ -10,7 +10,7 @@ index e99ca4a..75ca3f1 100644
 -LFLAGS += -lgomp -lstdc++ -lpthread -L/opt/homebrew/lib
 +CONDA_PREFIX ?=
 +CFLAGS += -fopenmp=libomp -Wno-deprecated -std=c++14 -pthread -Wno-invalid-offsetof -Wno-missing-template-arg-list-after-template-kw
-+LFLAGS += -lomp -lpthread -L$(CONDA_PREFIX)/lib
++LFLAGS += -lomp -lpthread -L$(CONDA_PREFIX)/lib -Wl,-rpath,$(CONDA_PREFIX)/lib
  
  CFLAGS_DEBUG = -DDEBUG -g3
  LFLAGS_DEBUG =

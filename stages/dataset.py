@@ -17,6 +17,56 @@ from opendm.bgfilter import BgFilter
 from opendm.concurrency import parallel_map
 from opendm.video.video2dataset import Parameters, Video2Dataset
 
+def valid_filename(filename, supported_extensions):
+    stem, ext = os.path.splitext(filename)
+    return ext.lower() in supported_extensions and not stem.endswith("_mask")
+
+
+def check_image_cache(args):
+    """Refuse to mix cached results with a changed set of source photos."""
+    if args.rerun_all or (args.rerun_from and 'dataset' in args.rerun_from):
+        return
+
+    database = os.path.join(args.project_path, 'images.json')
+    images = os.path.join(args.project_path, 'images')
+    # Output-only projects can lack the original images. Interrupted dataset
+    # stages rebuild their database when processing resumes.
+    if not os.path.isfile(database) or not os.path.isdir(images) or \
+            os.path.isfile(os.path.join(args.project_path, '.dataset.running')):
+        return
+
+    advice = ("Use a new project to keep the previous results, or use "
+              "--rerun-from dataset to rebuild this project and replace its results.")
+    try:
+        with open(database) as f:
+            entries = {p['filename']: p.get('source_bytes') for p in json.load(f)}
+            cached = set(entries)
+        current = {e.name for e in os.scandir(images)
+                   if e.is_file() and valid_filename(e.name, context.supported_extensions)}
+        frames = set()
+        frame_list = os.path.join(images, 'frames.json')
+        if os.path.isfile(frame_list):
+            with open(frame_list) as f:
+                frames = set(json.load(f))
+        resized = [name for name in (cached & current) - frames
+                   if entries[name] is not None and entries[name] != os.path.getsize(os.path.join(images, name))]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise system.ExitException("Cannot verify the cached photo list (%s). %s" % (e, advice))
+
+    added = current - cached - frames
+    removed = cached - current - frames
+    # A corrupt file skipped during initial loading is absent from images.json.
+    for filename in list(added):
+        try:
+            types.ODM_Photo(os.path.join(images, filename))
+        except PhotoCorruptedException:
+            added.remove(filename)
+
+    if added or removed or resized:
+        raise system.ExitException("Photos changed since the cached run (%d added, %d removed, %d changed size). %s"
+                                   % (len(added), len(removed), len(resized), advice))
+
+
 def save_images_database(photos, database_file):
     with open(database_file, 'w') as f:
         f.write(json.dumps([p.__dict__ for p in photos]))
@@ -58,10 +108,6 @@ class ODMLoadDatasetStage(types.ODM_Stage):
                     b.write('ODM Benchmarking file created %s\nNumber of Cores: %s\n\n' % (system.now(), context.num_cores))
             except Exception as e:
                 log.ODM_WARNING("Cannot write benchmark file: %s" % str(e))
-
-        def valid_filename(filename, supported_extensions):
-            (pathfn, ext) = os.path.splitext(filename)
-            return ext.lower() in supported_extensions and pathfn[-5:] != "_mask"
 
         # Get supported images from dir
         def get_images(in_dir):
@@ -167,6 +213,7 @@ class ODMLoadDatasetStage(types.ODM_Stage):
                     for f in path_files:
                         try:
                             p = types.ODM_Photo(f)
+                            p.source_bytes = os.path.getsize(f)
                             p.set_mask(find_mask(f, masks))
                             photos.append(p)
                             dataset_list.write(photos[-1].filename + '\n')
@@ -273,9 +320,9 @@ class ODMLoadDatasetStage(types.ODM_Stage):
                                         item['p'].set_mask(os.path.basename(mask_file))
                                         log.ODM_INFO("Wrote %s" % os.path.basename(mask_file))
                                     else:
-                                        log.ODM_WARNING("Cannot generate mask for %s" % img)
+                                        log.ODM_WARNING("Cannot generate mask for %s" % item['file'])
                                 except Exception as e:
-                                    log.ODM_WARNING("Cannot generate mask for %s: %s" % (img, str(e)))
+                                    log.ODM_WARNING("Cannot generate mask for %s: %s" % (item['file'], str(e)))
 
                             parallel_map(parallel_bg_filter, bg_images, max_workers=args.max_concurrency)
 

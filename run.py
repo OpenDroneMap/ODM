@@ -16,6 +16,7 @@ from opendm.utils import get_processing_results_paths, rm_r
 from opendm.arghelpers import args_to_dict, save_opts, find_rerun_stage
 
 from stages.odm_app import ODMApp
+from stages.dataset import check_image_cache
 
 def odm_version():
     try:
@@ -35,6 +36,13 @@ if __name__ == '__main__':
     if not io.dir_exists(args.project_path):
         log.ODM_ERROR('Directory %s does not exist.' % args.name)
         exit(1)
+
+    # Check before starting the logger or writing any stage markers.
+    try:
+        check_image_cache(args)
+    except system.ExitException as e:
+        log.ODM_ERROR(str(e))
+        sys.exit(1)
 
     opts_json = os.path.join(args.project_path, "options.json")
     auto_rerun_stage, opts_diff = find_rerun_stage(opts_json, args, config.rerun_stages, config.processopts)
