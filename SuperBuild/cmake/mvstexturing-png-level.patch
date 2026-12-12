@@ -1,0 +1,37 @@
+diff --git a/libs/tex/material_lib.cpp b/libs/tex/material_lib.cpp
+index 569369c..85c9100 100644
+--- a/libs/tex/material_lib.cpp
++++ b/libs/tex/material_lib.cpp
+@@ -10,3 +10,5 @@
+ #include <fstream>
++#include <cstdlib>
++#include <iostream>
+ #include <cstring>
+ #include <cerrno>
+@@ -45,5 +47,20 @@ MaterialLib::save_to_files(std::string const & prefix) const {
+     }
+     out.close();
+
++    // Compression changes file size and CPU time only. Keep other PNG writers unchanged.
++#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
++    int png_level = 1;
++#else
++    int png_level = 6;
++#endif
++    if (const char *level = std::getenv("ODM_TEXTURE_PNG_LEVEL")) {
++        if (level[0] >= '0' && level[0] <= '9' && level[1] == '\0') {
++            png_level = level[0] - '0';
++        } else {
++            std::cerr << "ODM_TEXTURE_PNG_LEVEL must be a digit from 0 to 9. "
++                      << "Using level " << png_level << "." << std::endl;
++        }
++    }
++
+     for (Material const & material : *this) {
+         std::string filename = prefix + "_" + material.name + "_map_Kd";
+@@ -54,4 +71,4 @@
+         }else{
+-            mve::image::save_png_file(std::dynamic_pointer_cast<mve::ByteImage>(material.diffuse_map), filename + ".png");
++            mve::image::save_png_file(std::dynamic_pointer_cast<mve::ByteImage>(material.diffuse_map), filename + ".png", png_level);
+         }
+     }

@@ -135,6 +135,7 @@ externalproject_add(mve
     GIT_REPOSITORY  https://github.com/OpenDroneMap/mve.git
     GIT_TAG         356
     UPDATE_COMMAND  ""
+    PATCH_COMMAND   ${CMAKE_COMMAND} -P ${SB_ROOT_DIR}/cmake/apply-patch.cmake ${SB_ROOT_DIR}/cmake/mve-png-iend.patch
     SOURCE_DIR      ${SB_SOURCE_DIR}/mve
     CMAKE_ARGS      ${SB_EP_CMAKE_ARGS} ${CONDA_CMAKE_ARGS}
     BUILD_IN_SOURCE 1

@@ -1,0 +1,13 @@
+diff --git a/libs/mve/image_io.cc b/libs/mve/image_io.cc
+index 61bc1a7..44c186b 100644
+--- a/libs/mve/image_io.cc
++++ b/libs/mve/image_io.cc
+@@ -450,7 +450,7 @@ save_png_file (ByteImage::ConstPtr image,
+     /* Write to file. */
+     png_set_rows(png_ptr, info_ptr, &row_pointers[0]);
++    /* png_write_png already writes IEND. */
+     png_write_png(png_ptr, info_ptr, png_transforms, nullptr);
+-    png_write_end(png_ptr, info_ptr);
+
+     /* Cleanup. */
+     png_destroy_write_struct(&png_ptr, &info_ptr);

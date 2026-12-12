@@ -33,6 +33,21 @@ Metal covers this one operation. Feature extraction and dense reconstruction
 still use the CPU on these machines. A faster remap may have little effect
 on overall time when decoding, compression or other stages dominate.
 
+## Lossless texture PNGs
+
+The patched texture writer defaults to PNG compression level 1 on Apple
+silicon and 6 on other platforms. This affects the size and encoding time
+of RGB texture atlases. It leaves the mesh, material references, decoded
+pixels and intermediate TIFF settings unchanged. The MVE writer now writes
+one PNG end marker.
+
+Set `ODM_TEXTURE_PNG_LEVEL=6` before the ODM command to favor smaller files.
+A single digit from 0 to 9 is accepted. An invalid value falls back to the
+platform default with a warning. Only newly written textures are affected.
+An existing model does not need reprocessing. To check a fresh native build,
+run `pixi run --locked python scripts/smoke_texture_png.py`. This test also
+checks the decoded pixels, material references, geometry and PNG checksums.
+
 ## Higher-resolution depth maps
 
 For an 8064 × 6048 survey, `--pc-quality ultra` targets a depth map width
