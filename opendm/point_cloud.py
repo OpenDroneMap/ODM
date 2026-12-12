@@ -252,8 +252,8 @@ def fast_merge_ply(input_point_cloud_files, output_file):
                     if i > 100:
                         raise IOError("Cannot find end_header field. Invalid PLY?")
                 
-                # Write fields
-                out.write(fin.read())
+                # Keep memory bounded when merging multi-gigabyte OpenMVS tiles.
+                shutil.copyfileobj(fin, out, length=1024 * 1024)
     
     return output_file
 

@@ -118,12 +118,13 @@ def dem_to_mesh_gridded(inGeotiff, outMesh, maxVertexCount, maxConcurrency=1):
         'reconstructmesh': context.omvs_reconstructmesh_path,
         'outfile': outMesh,
         'infile': outMeshDirty,
+        'threads': maxConcurrency,
         'max_faces': maxVertexCount * 2
     }
 
     system.run('"{reconstructmesh}" -i "{infile}" '
          '-o "{outfile}" '
-         '--archive-type 3 '
+         '--archive-type 3 --max-threads {threads} '
          '--remove-spikes 0 --remove-spurious 0 --smooth 0 '
          '--target-face-num {max_faces} -v 0'.format(**cleanupArgs))
 
@@ -159,60 +160,44 @@ def screened_poisson_reconstruction(inPointCloud, outMesh, depth = 8, samples = 
         log.ODM_WARNING("ppc64le platform detected, forcing single-threaded operation for PoissonRecon")
         threads = 1
 
-    while True:
-        poissonReconArgs = {
-            'bin': context.poisson_recon_path,
-            'outfile': outMeshDirty,
-            'infile': inPointCloud,
-            'tempdir': tempdir,
-            'depth': depth,
-            'samples': samples,
-            'pointWeight': pointWeight,
-            'threads': int(threads)
-        }
-
-        # Run PoissonRecon
-        try:
-            system.run('"{bin}" --in "{infile}" '
-                    '--out "{outfile}" '
-                    '--tempDir "{tempdir}" '
-                    '--depth {depth} '
-                    '--pointWeight {pointWeight} '
-                    '--samplesPerNode {samples} '
-                    '--threads {threads} '
-                    '--bType 2 '
-                    '--linearFit '.format(**poissonReconArgs))
-        except Exception as e:
-            log.ODM_WARNING(str(e))
-            
-        if os.path.isfile(outMeshDirty):
-            break # Done!
-        else:
-
-            # PoissonRecon will sometimes fail due to race conditions
-            # on certain machines, especially on Windows
-            threads //= 2
-
-            if threads < 1:
+    threads = max(1, int(threads))
+    try:
+        while True:
+            try:
+                system.run(f'"{context.poisson_recon_path}" --in "{inPointCloud}" '
+                           f'--out "{outMeshDirty}" --tempDir "{tempdir}" '
+                           f'--depth {depth} --pointWeight {pointWeight} '
+                           f'--samplesPerNode {samples} --threads {threads} '
+                           '--bType 2 --linearFit')
+                if not os.path.isfile(outMeshDirty) or not os.path.getsize(outMeshDirty):
+                    raise system.ExitException("PoissonRecon did not produce a mesh: %s" % outMeshDirty)
                 break
-            else:
-                log.ODM_WARNING("PoissonRecon failed with %s threads, let's retry with %s..." % (threads * 2, threads))
-
-
-    if os.path.exists(tempdir):
-        shutil.rmtree(tempdir)
+            except (system.SubprocessException, system.ExitException) as e:
+                # A crashed process can leave a partial mesh. Never pass it to ReconstructMesh.
+                if os.path.isfile(outMeshDirty):
+                    os.remove(outMeshDirty)
+                if threads == 1:
+                    raise
+                # Retry with fewer threads for machines affected by PoissonRecon races.
+                log.ODM_WARNING("PoissonRecon failed with %s threads (%s), retrying with %s" %
+                                (threads, e, threads // 2))
+                threads //= 2
+    finally:
+        if os.path.exists(tempdir):
+            shutil.rmtree(tempdir)
 
     # Cleanup and reduce vertex count if necessary
     cleanupArgs = {
         'reconstructmesh': context.omvs_reconstructmesh_path,
         'outfile': outMesh,
         'infile':outMeshDirty,
+        'threads': threads,
         'max_faces': maxVertexCount * 2
     }
 
     system.run('"{reconstructmesh}" -i "{infile}" '
          '-o "{outfile}" '
-         '--archive-type 3 '
+         '--archive-type 3 --max-threads {threads} '
          '--remove-spikes 0 --remove-spurious 20 --smooth 0 '
          '--target-face-num {max_faces} -v 0'.format(**cleanupArgs))
 
