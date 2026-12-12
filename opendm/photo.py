@@ -1,20 +1,20 @@
 import logging
 import re
 import os
-import math
 
 import exifread
 import numpy as np
 from six import string_types
 from datetime import datetime, timedelta, timezone
 
+from opendm import context  # Registers the bundled OpenSfM Python package.
 from opendm import log
 from opendm.rollingshutter import get_rolling_shutter_readout
 import xmltodict as x2d
 from opendm import get_image_size
 from xml.parsers.expat import ExpatError
 from opensfm.sensors import sensor_data
-from opensfm.geo import ecef_from_lla
+from opensfm.geo import opk_from_ypr
 
 projections = ['perspective', 'fisheye', 'fisheye_opencv', 'brown', 'dual', 'equirectangular', 'spherical']
 
@@ -459,7 +459,8 @@ class ODM_Photo:
                             self.camera_projection = camera_projection
 
                     # OPK
-                    self.set_attr_from_xmp_tag('yaw', xtags, ['@drone-dji:FlightYawDegree', '@Camera:Yaw', 'Camera:Yaw'], float)
+                    # The gimbal can point away from the aircraft heading.
+                    self.set_camera_yaw(xtags)
                     self.set_attr_from_xmp_tag('pitch', xtags, ['@drone-dji:GimbalPitchDegree', '@Camera:Pitch', 'Camera:Pitch'], float)
                     self.set_attr_from_xmp_tag('roll', xtags, ['@drone-dji:GimbalRollDegree', '@Camera:Roll', 'Camera:Roll'], float)
 
@@ -558,6 +559,19 @@ class ODM_Photo:
                 focal_ratio = 0.85
 
         return focal_ratio
+
+    def set_camera_yaw(self, tags):
+        for name in ('@drone-dji:GimbalYawDegree', '@drone-dji:FlightYawDegree',
+                     '@Camera:Yaw', 'Camera:Yaw'):
+            value = self.get_xmp_tag(tags, name)
+            if value is not None:
+                try:
+                    angle = float(self.try_parse_fraction(value) if '/' in str(value) else value)
+                except (ValueError, TypeError, ZeroDivisionError):
+                    continue
+                if np.isfinite(angle):
+                    self.yaw = angle
+                    return
 
     def set_attr_from_xmp_tag(self, attr, xmp_tags, tags, cast=None):
         v = self.get_xmp_tag(xmp_tags, tags)
@@ -915,56 +929,15 @@ class ODM_Photo:
     
     def compute_opk(self):
         if self.has_ypr() and self.has_geo():
-            y, p, r = math.radians(self.yaw), math.radians(self.pitch), math.radians(self.roll)
-
-            # Ref: New Calibration and Computing Method for Direct 
-            # Georeferencing of Image and Scanner Data Using the 
-            # Position and Angular Data of an Hybrid Inertial Navigation System 
-            # by Manfred Bäumker
-
-            # YPR rotation matrix
-            cnb = np.array([[ math.cos(y) * math.cos(p), math.cos(y) * math.sin(p) * math.sin(r) - math.sin(y) * math.cos(r), math.cos(y) * math.sin(p) * math.cos(r) + math.sin(y) * math.sin(r)],
-                            [ math.sin(y) * math.cos(p), math.sin(y) * math.sin(p) * math.sin(r) + math.cos(y) * math.cos(r), math.sin(y) * math.sin(p) * math.cos(r) - math.cos(y) * math.sin(r)],
-                            [ -math.sin(p), math.cos(p) * math.sin(r), math.cos(p) * math.cos(r)],
-                           ])
-
-            # Convert between image and body coordinates
-            # Top of image pixels point to flying direction
-            # and camera is looking down.
-            # We might need to change this if we want different
-            # camera mount orientations (e.g. backward or sideways)
-
-            # (Swap X/Y, flip Z)
-            cbb = np.array([[0, 1, 0],
-                            [1, 0, 0],
-                            [0, 0, -1]])
-            
-            delta = 1e-7
-            
-            alt = self.altitude if self.altitude is not None else 0.0
-            p1 = np.array(ecef_from_lla(self.latitude + delta, self.longitude, alt))
-            p2 = np.array(ecef_from_lla(self.latitude - delta, self.longitude, alt))
-            xnp = p1 - p2
-            m = np.linalg.norm(xnp)
-            
-            if m == 0:
-                log.ODM_WARNING("Cannot compute OPK angles, divider = 0")
-                return
-            
-            # Unit vector pointing north
-            xnp /= m
-
-            znp = np.array([0, 0, -1]).T
-            ynp = np.cross(znp, xnp)
-
-            cen = np.array([xnp, ynp, znp]).T
-
-            # OPK rotation matrix
-            ceb = cen.dot(cnb).dot(cbb)
-
-            self.omega = math.degrees(math.atan2(-ceb[1][2], ceb[2][2]))
-            self.phi = math.degrees(math.asin(ceb[0][2]))
-            self.kappa = math.degrees(math.atan2(-ceb[0][1], ceb[0][0]))
+            # Use the same local east/north/up frame as OpenSfM. Pitch has
+            # already been normalized to zero at nadir when reading the XMP.
+            opk = opk_from_ypr(self.latitude, self.longitude, self.altitude or 0.0,
+                               self.yaw, self.pitch, self.roll)
+            if opk is not None:
+                self.omega, self.phi, self.kappa = opk['omega'], opk['phi'], opk['kappa']
+            else:
+                self.omega = self.phi = self.kappa = None
+                log.ODM_WARNING("Cannot compute OPK angles for %s" % self.filename)
 
     def get_capture_megapixels(self):
         if self.exif_width is not None and self.exif_height is not None:
