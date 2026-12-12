@@ -115,7 +115,7 @@ class OSFMContext:
                             new_point = merged.create_point(point.id, point.coordinates)
                             new_point.color = point.color
                         except RuntimeError as e:
-                            log.ODM_WARNING("Cannot merge shot id %s (%s)" % (shot.id, str(e)))
+                            log.ODM_WARNING("Cannot merge point id %s (%s)" % (point.id, str(e)))
                             continue
 
                     for shot in rec.shots.values():
