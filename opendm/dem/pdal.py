@@ -152,13 +152,13 @@ def run_pipeline(json):
     os.remove(jsonfile)
 
 
-def run_pdaltranslate_smrf(fin, fout, scalar, slope, threshold, window):
+def run_pdaltranslate_smrf(fin, fout, scalar, slope, threshold, window, cell=None):
     """ Run PDAL translate  """
     cmd = [
         'pdal',
         'translate',
-        '-i %s' % fin,
-        '-o %s' % fout,
+        '-i %s' % double_quote(fin),
+        '-o %s' % double_quote(fout),
         'smrf',
         '--overwrite',
         '--filters.smrf.scalar=%s' % scalar,
@@ -167,6 +167,8 @@ def run_pdaltranslate_smrf(fin, fout, scalar, slope, threshold, window):
         '--filters.smrf.window=%s' % window,
         '--writers.las.forward=scale,offset'
     ]
+    if cell is not None:
+        cmd.append('--filters.smrf.cell=%s' % cell)
 
     system.run(' '.join(cmd))
 

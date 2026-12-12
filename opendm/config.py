@@ -1,6 +1,7 @@
 import os
 import sys
 import argparse
+import math
 
 import yaml
 
@@ -49,7 +50,7 @@ rerun_stages = {
     'matcher_order': 'opensfm',
     'matcher_type': 'opensfm',
     'max_concurrency': None,
-    'merge': 'Merge',
+    'merge': 'merge',
     'mesh_octree_depth': 'odm_meshing',
     'mesh_size': 'odm_meshing',
     'min_num_features': 'opensfm',
@@ -61,7 +62,8 @@ rerun_stages = {
     'orthophoto_kmz': 'odm_orthophoto',
     'orthophoto_no_tiled': 'odm_orthophoto',
     'orthophoto_png': 'odm_orthophoto',
-    'orthophoto_resolution': 'odm_orthophoto',
+    # Also determines the undistortion scale and 2.5D mesh resolution.
+    'orthophoto_resolution': 'opensfm',
     'pc_classify': 'odm_georeferencing',
     'pc_copc': 'odm_georeferencing',
     'pc_csv': 'odm_georeferencing',
@@ -93,10 +95,11 @@ rerun_stages = {
     'sky_removal': 'dataset',
     'sm_cluster': 'split',
     'sm_no_align': 'split',
-    'smrf_scalar': 'odm_dem',
-    'smrf_slope': 'odm_dem',
-    'smrf_threshold': 'odm_dem',
-    'smrf_window': 'odm_dem',
+    'smrf_cell': 'odm_georeferencing',
+    'smrf_scalar': 'odm_georeferencing',
+    'smrf_slope': 'odm_georeferencing',
+    'smrf_threshold': 'odm_georeferencing',
+    'smrf_window': 'odm_georeferencing',
     'split': 'split',
     'split_image_groups': 'split',
     'split_overlap': 'split',
@@ -558,6 +561,11 @@ def config(argv=None, parser=None):
                         help='Geometric estimates improve the accuracy of the point cloud by computing geometrically consistent depthmaps but may not be usable in larger datasets. This flag disables geometric estimates. '
                              'Default: %(default)s')
 
+    parser.add_argument('--smrf-cell',
+                        metavar='<meters>', action=StoreValue, type=float, default=None,
+                        help='Grid cell size for SMRF ground classification in meters. '
+                             'Omit to use the PDAL default. Does not change the output DEM pixel size.')
+
     parser.add_argument('--smrf-scalar',
                         metavar='<positive float>',
                         action=StoreValue,
@@ -965,6 +973,9 @@ def config(argv=None, parser=None):
     for p in unknown:
         if p in DEPRECATED:
             log.ODM_WARNING("%s is no longer a valid argument and will be ignored!" % p)
+
+    if args.smrf_cell is not None and (not math.isfinite(args.smrf_cell) or args.smrf_cell <= 0):
+        parser.error("--smrf-cell must be a positive, finite number of meters")
 
     # check that the project path setting has been set properly
     if not args.project_path:

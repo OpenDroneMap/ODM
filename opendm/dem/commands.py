@@ -1,4 +1,5 @@
 import os
+import tempfile
 import subprocess
 import rasterio
 import math
@@ -34,15 +35,19 @@ except ModuleNotFoundError:
                 subprocess.run([gdal_proximity_script] + args[1:], check=True)
 
 
-def classify(lasFile, scalar, slope, threshold, window):
+def classify(lasFile, scalar, slope, threshold, window, cell=None):
     start = datetime.now()
 
-    try:
-        pdal.run_pdaltranslate_smrf(lasFile, lasFile, scalar, slope, threshold, window)
-    except:
-        log.ODM_WARNING("Error creating classified file %s" % lasFile)
+    # Never write over the input LAZ while PDAL is still reading it.
+    # Propagate failures so the caller cannot mark an unclassified file done.
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(lasFile))) as tmp:
+        classified = os.path.join(tmp, os.path.basename(lasFile))
+        pdal.run_pdaltranslate_smrf(lasFile, classified, scalar, slope, threshold, window, cell)
+        if not os.path.isfile(classified) or not os.path.getsize(classified):
+            raise system.ExitException("Ground classification produced no output for %s" % lasFile)
+        os.replace(classified, lasFile)
 
-    log.ODM_INFO('Created %s in %s' % (lasFile, datetime.now() - start))
+    log.ODM_INFO('Classified %s in %s' % (lasFile, datetime.now() - start))
     return lasFile
 
 def rectify(lasFile, reclassify_threshold=5, min_area=750, min_points=500):
