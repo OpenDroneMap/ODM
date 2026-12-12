@@ -1,0 +1,68 @@
+diff --git a/elibs/CMakeLists.txt b/elibs/CMakeLists.txt
+index c4c1d31..4615590 100644
+--- a/elibs/CMakeLists.txt
++++ b/elibs/CMakeLists.txt
+@@ -15 +15 @@ externalproject_add(ext_rayint
+-    GIT_TAG         cuda
++    GIT_TAG         ad9f826a8b134090511709e5813a8ba56dc2e837
+@@ -26 +26 @@ externalproject_add(ext_eigen
+-    URL_MD5         4c527a9171d71a72a9d4186e65bea559
++    URL_HASH        SHA256=8586084f71f9bde545ee7fa6d00288b264a2b7ac3607b974e54d13e7162c1c72
+diff --git a/libs/tex/CMakeLists.txt b/libs/tex/CMakeLists.txt
+index f241528..256bca5 100644
+--- a/libs/tex/CMakeLists.txt
++++ b/libs/tex/CMakeLists.txt
+@@ -10,0 +11,5 @@ install(TARGETS ${LIBRARY} ARCHIVE DESTINATION lib)
++
++target_sources(tex PRIVATE "${ODM_METAL_TEXTURE_OBJECT}")
++target_link_libraries(tex "-framework Foundation" "-framework Metal")
++add_executable(odm_texture_test "${ODM_METAL_TEXTURE_TEST}")
++target_link_libraries(odm_texture_test tex)
+diff --git a/libs/tex/texture_atlas.cpp b/libs/tex/texture_atlas.cpp
+index 1b7a95e..0b71744 100644
+--- a/libs/tex/texture_atlas.cpp
++++ b/libs/tex/texture_atlas.cpp
+@@ -9,0 +10,3 @@
++#include <algorithm>
++#include <cstdio>
++#include "metal_texture.h"
+@@ -46,0 +50,8 @@ void copy_into(typename mve::Image<T>::ConstPtr src, int x, int y,
++    // Packed RGB and mask rows are contiguous. Preserve the unused border.
++    if (odm_texture_enabled() && src->channels() == dest->channels() && src->width() > 0) {
++        for (int j = 0; j < src->height(); ++j)
++            std::copy_n(&src->at(0,j,0), src->width()*src->channels(),
++                        &dest->at(x+border,y+border+j,0));
++        return;
++    }
++
+@@ -291 +302,9 @@ TextureAtlas::finalize() {
+-        this->apply_edge_padding<uint8_t>();
++        bool filled = false;
++        if (odm_texture_enabled()) {
++            auto rgb = std::dynamic_pointer_cast<mve::ByteImage>(image);
++            filled = rgb && rgb->channels() == 3 && odm_texture_padding(
++                rgb->get_data_pointer(), validity_mask->get_data_pointer(), size, size, padding);
++            std::fprintf(stderr, filled ? "Metal texture padding %ux%u\n"
++                : "Metal texture padding fallback to CPU at %ux%u\n", size, size);
++        }
++        if (!filled) this->apply_edge_padding<uint8_t>();
+diff --git a/libs/tex/texture_view.h b/libs/tex/texture_view.h
+index 8be57cf..641f3e2 100644
+--- a/libs/tex/texture_view.h
++++ b/libs/tex/texture_view.h
+@@ -12,0 +13,2 @@
++#include <cstdio>
++#include "metal_texture.h"
+@@ -423,0 +426,12 @@ TextureView::generate_gradient_magnitude(void) {
++    if (odm_texture_enabled() && image->get_type() == mve::IMAGE_TYPE_UINT8 &&
++        image->channels() == 3 && image->width() == width && image->height() == height) {
++        auto source = get_image<uint8_t>();
++        auto result = mve::ByteImage::create(width, height, 1);
++        if (source && odm_texture_gradient(source->get_data_pointer(), result->get_data_pointer(),
++                                           width, height)) {
++            gradient_magnitude = result;
++            std::fprintf(stderr, "Metal texture gradient %dx%d\n", width, height);
++            return;
++        }
++        std::fprintf(stderr, "Metal texture gradient fallback to CPU at %dx%d\n", width, height);
++    }
