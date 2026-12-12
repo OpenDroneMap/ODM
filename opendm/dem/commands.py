@@ -15,6 +15,7 @@ from datetime import datetime
 from opendm.vendor.gdal_fillnodata import main as gdal_fillnodata
 from opendm import log
 
+from opendm.ground import check_candidate
 from .ground_rectification.rectify import run_rectification
 from . import pdal
 
@@ -35,7 +36,7 @@ except ModuleNotFoundError:
                 subprocess.run([gdal_proximity_script] + args[1:], check=True)
 
 
-def classify(lasFile, scalar, slope, threshold, window, cell=None):
+def classify(lasFile, scalar, slope, threshold, window, cell=None, return_summary=False):
     start = datetime.now()
 
     # Never write over the input LAZ while PDAL is still reading it.
@@ -45,28 +46,32 @@ def classify(lasFile, scalar, slope, threshold, window, cell=None):
         pdal.run_pdaltranslate_smrf(lasFile, classified, scalar, slope, threshold, window, cell)
         if not os.path.isfile(classified) or not os.path.getsize(classified):
             raise system.ExitException("Ground classification produced no output for %s" % lasFile)
+        summary = check_candidate(lasFile, classified)
         os.replace(classified, lasFile)
 
     log.ODM_INFO('Classified %s in %s' % (lasFile, datetime.now() - start))
-    return lasFile
+    return summary if return_summary else lasFile
 
 def rectify(lasFile, reclassify_threshold=5, min_area=750, min_points=500):
     start = datetime.now()
 
     try:
-
-        log.ODM_INFO("Rectifying {} using with [reclassify threshold: {}, min area: {}, min points: {}]".format(lasFile, reclassify_threshold, min_area, min_points))
-        run_rectification(
-            input=lasFile, output=lasFile, \
-            reclassify_plan='median', reclassify_threshold=reclassify_threshold, \
-            extend_plan='surrounding', extend_grid_distance=5, \
-            min_area=min_area, min_points=min_points)
-
+        log.ODM_INFO("Rectifying {} with reclassify threshold {}, min area {}, min points {}".format(
+            lasFile, reclassify_threshold, min_area, min_points))
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(lasFile))) as tmp:
+            output = os.path.join(tmp, os.path.basename(lasFile))
+            run_rectification(
+                input=lasFile, output=output,
+                reclassify_plan='median', reclassify_threshold=reclassify_threshold,
+                extend_plan='surrounding', extend_grid_distance=5,
+                min_area=min_area, min_points=min_points)
+            check_candidate(lasFile, output, allow_extension=True)
+            os.replace(output, lasFile)
         log.ODM_INFO('Created %s in %s' % (lasFile, datetime.now() - start))
+        return lasFile
     except Exception as e:
         log.ODM_WARNING("Error rectifying ground in file %s: %s" % (lasFile, str(e)))
-
-    return lasFile
+        return None
 
 error = None
 

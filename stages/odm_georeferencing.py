@@ -271,7 +271,9 @@ class ODMGeoreferencingStage(types.ODM_Stage):
             elif io.file_exists(tree.odm_georeferencing_alignment_matrix):
                 os.unlink(tree.odm_georeferencing_alignment_matrix)
 
-            point_cloud.post_point_cloud_steps(args, tree, self.rerun())
+            outputs['ground_updated'] = point_cloud.post_point_cloud_steps(args, tree, self.rerun())
+        elif point_cloud.classification_pending(args, tree):
+            outputs['ground_updated'] = point_cloud.post_point_cloud_steps(args, tree)
         else:
             log.ODM_WARNING('Found a valid georeferenced model in: %s'
                             % tree.odm_georeferencing_model_laz)

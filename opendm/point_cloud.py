@@ -279,35 +279,73 @@ def merge_ply(input_point_cloud_files, output_file, dims=None):
 
     system.run(' '.join(cmd))
 
+def _classification_options(args):
+    # Match the legacy marker format so valid existing clouds stay cached.
+    lines = ['Classify: smrf']
+    if args.smrf_cell is not None:
+        lines.append('Cell: {}'.format(args.smrf_cell))
+    lines.extend(['Scalar: {}'.format(args.smrf_scalar), 'Slope: {}'.format(args.smrf_slope),
+                  'Threshold: {}'.format(args.smrf_threshold), 'Window: {}'.format(args.smrf_window)])
+    return lines
+
+
+def _classification_marker(args, tree):
+    marker = os.path.join(tree.odm_georeferencing, 'pc_classify_done.txt')
+    try:
+        # A regenerated LAZ may still have the previous run's marker.
+        if os.stat(tree.odm_georeferencing_model_laz).st_mtime_ns > os.stat(marker).st_mtime_ns:
+            return []
+        with open(marker, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except (FileNotFoundError, UnicodeDecodeError):
+        return []
+    options = _classification_options(args)
+    if lines[:len(options)] != options:
+        return []
+    return lines
+
+
+def classification_pending(args, tree):
+    """An existing cloud may still need SMRF or optional rectification."""
+    if not args.pc_classify:
+        return False
+    marker = _classification_marker(args, tree)
+    return not marker or (args.pc_rectify and 'Rectified: yes' not in marker)
+
+
 def post_point_cloud_steps(args, tree, rerun=False):
-    # Classify and rectify before generating derivate files
+    # Classify and rectify before generating derivative files.
+    updated = False
+    rectify = args.pc_rectify
     if args.pc_classify:
         pc_classify_marker = os.path.join(tree.odm_georeferencing, 'pc_classify_done.txt')
+        cloud = tree.odm_georeferencing_model_laz
+        marker = [] if rerun else _classification_marker(args, tree)
+        if not marker:
+            if io.file_exists(pc_classify_marker):
+                os.unlink(pc_classify_marker)
+            log.ODM_INFO("Classifying {} using Simple Morphological Filter (1/2)".format(cloud))
+            summary = commands.classify(cloud, args.smrf_scalar, args.smrf_slope,
+                                        args.smrf_threshold, args.smrf_window, args.smrf_cell,
+                                        return_summary=True)
 
-        if not io.file_exists(pc_classify_marker) or rerun:
-            log.ODM_INFO("Classifying {} using Simple Morphological Filter (1/2)".format(tree.odm_georeferencing_model_laz))
-            commands.classify(tree.odm_georeferencing_model_laz,
-                                args.smrf_scalar, 
-                                args.smrf_slope, 
-                                args.smrf_threshold, 
-                                args.smrf_window,
-                                args.smrf_cell
-                            )
+            log.ODM_INFO("Classifying {} using OpenPointClass (2/2)".format(cloud))
+            applied = classify(cloud, args.max_concurrency, expected_ground=summary)
+            with open(pc_classify_marker, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(_classification_options(args)) + '\n')
+                f.write('SMRF ground points: {} of {}\n'.format(summary.ground, summary.count))
+                f.write('OpenPointClass: {}\n'.format('applied' if applied else 'skipped'))
+            rerun = updated = True
+        elif 'Rectified: yes' in marker:
+            rectify = False
 
-            log.ODM_INFO("Classifying {} using OpenPointClass (2/2)".format(tree.odm_georeferencing_model_laz))
-            classify(tree.odm_georeferencing_model_laz, args.max_concurrency)
-
-            with open(pc_classify_marker, 'w') as f:
-                f.write('Classify: smrf\n')
-                if args.smrf_cell is not None:
-                    f.write('Cell: {}\n'.format(args.smrf_cell))
-                f.write('Scalar: {}\n'.format(args.smrf_scalar))
-                f.write('Slope: {}\n'.format(args.smrf_slope))
-                f.write('Threshold: {}\n'.format(args.smrf_threshold))
-                f.write('Window: {}\n'.format(args.smrf_window))
-    
-    if args.pc_rectify:
-        commands.rectify(tree.odm_georeferencing_model_laz)
+    if rectify:
+        if commands.rectify(tree.odm_georeferencing_model_laz) and args.pc_classify:
+            # Rectification replaces the LAZ. Record success after that write
+            # so it cannot invalidate its own classification on the next call.
+            with open(pc_classify_marker, 'a', encoding='utf-8') as f:
+                f.write('Rectified: yes\n')
+            rerun = updated = True
 
     # XYZ point cloud output
     if args.pc_csv:
@@ -347,3 +385,5 @@ def post_point_cloud_steps(args, tree, rerun=False):
 
         copc_output = io.related_file_path(tree.odm_georeferencing_model_laz, postfix=".copc")
         entwine.build_copc([tree.odm_georeferencing_model_laz], copc_output, convert_rgb_8_to_16=True)
+
+    return updated

@@ -55,7 +55,7 @@ class ODMDEMStage(types.ODM_Stage):
 
             if (args.dtm and not io.file_exists(dtm_output_filename)) or \
                 (args.dsm and not io.file_exists(dsm_output_filename)) or \
-                self.rerun():
+                outputs.get('ground_updated') or self.rerun():
 
                 products = []
 

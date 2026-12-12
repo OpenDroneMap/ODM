@@ -165,7 +165,8 @@ def run_pdaltranslate_smrf(fin, fout, scalar, slope, threshold, window, cell=Non
         '--filters.smrf.slope=%s' % slope,
         '--filters.smrf.threshold=%s' % threshold,
         '--filters.smrf.window=%s' % window,
-        '--writers.las.forward=scale,offset'
+        '--writers.las.forward=all',
+        '--writers.las.extra_dims=all'
     ]
     if cell is not None:
         cmd.append('--filters.smrf.cell=%s' % cell)

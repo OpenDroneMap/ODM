@@ -223,9 +223,13 @@ class ODMMergeStage(types.ODM_Stage):
                     
                     try:
                         point_cloud.merge(all_point_clouds, tree.odm_georeferencing_model_laz, rerun=self.rerun())
-                        point_cloud.post_point_cloud_steps(args, tree, self.rerun())
                     except Exception as e:
                         log.ODM_WARNING("Could not merge point cloud: %s (skipping)" % str(e))
+                    else:
+                        if all_point_clouds and io.file_exists(tree.odm_georeferencing_model_laz):
+                            point_cloud.post_point_cloud_steps(args, tree, self.rerun())
+                elif point_cloud.classification_pending(args, tree):
+                    point_cloud.post_point_cloud_steps(args, tree)
                 else:
                     log.ODM_WARNING("Found merged point cloud in %s" % tree.odm_georeferencing_model_laz)
                 
