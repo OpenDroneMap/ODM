@@ -1,4 +1,7 @@
 import unittest
+import tempfile
+from unittest.mock import patch
+from opendm import osfm, system
 import os
 from opendm.osfm import get_submodel_argv, get_submodel_args_dict
 from opendm import config
@@ -6,6 +9,19 @@ from opendm import config
 class TestOSFM(unittest.TestCase):
     def setUp(self):
         pass
+
+    def test_interrupt_avoids_cpu_feature_retry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ctx = osfm.OSFMContext(tmp)
+            ctx.gpu_sift_feature_extraction = True
+            for code in (130, 143):
+                with patch.object(ctx, 'run', side_effect=system.SubprocessException("cancelled", code)) as run, \
+                        patch.object(ctx, 'update_config') as update:
+                    with self.assertRaises(system.SubprocessException) as error:
+                        ctx.feature_matching()
+                    self.assertEqual(error.exception.errorCode, code)
+                    run.assert_called_once_with("detect_features")
+                    update.assert_not_called()
 
     def test_parent_grouping_file_stays_out_of_submodels(self):
         args = config.config(["--project-path", "/datasets", "--split-image-groups", "parent.txt"])

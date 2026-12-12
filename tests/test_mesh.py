@@ -41,6 +41,18 @@ class TestMesh(unittest.TestCase):
         self.assertFalse(self.dirty.exists())
         self.assertFalse((self.root / "mesh-tmp").exists())
 
+    def test_interrupted_mesh_is_discarded_without_retry(self):
+        for code in (130, 143):
+            def interrupted(cmd):
+                self.dirty.write_bytes(b"partial")
+                raise system.SubprocessException("cancelled", code)
+            with patch.object(system, "run", side_effect=interrupted) as run:
+                with self.assertRaises(system.SubprocessException) as error:
+                    mesh.screened_poisson_reconstruction("cloud.ply", self.output, threads=8)
+                self.assertEqual(error.exception.errorCode, code)
+                run.assert_called_once()
+                self.assertFalse(self.dirty.exists())
+
     def test_poisson_missing_or_empty_output(self):
         for empty_file in (False, True):
             with self.subTest(empty_file=empty_file), patch.object(system, "run") as run:

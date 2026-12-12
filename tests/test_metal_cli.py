@@ -101,6 +101,26 @@ class TestMetalCLI(unittest.TestCase):
         self.assertEqual(resume("--camera-yaw-offset", "12"), "dataset")
         self.assertEqual(resume("--metal-depth"), "dataset")
 
+    def test_removed_inputs_survive_an_intermediate_options_save(self):
+        path = self.root / "options.json"
+        folder = self.root / "opensfm/undistorted"
+        folder.mkdir(parents=True)
+        (folder / "nominal_done.txt").touch()
+        save_opts(path, self.parse("--optimize-disk-space"))
+        save_opts(path, self.parse())
+
+        def first():
+            stages, _ = find_rerun_stage(path, self.parse("--metal-depth"), config.rerun_stages,
+                                         config.processopts)
+            return stages[0]
+
+        self.assertEqual(first(), "opensfm")
+        (folder / "images").mkdir()
+        (folder / "tracks.csv").touch()
+        self.assertEqual(first(), "opensfm")
+        (folder / "reconstruction.json").touch()
+        self.assertEqual(first(), "openmvs")
+
     def test_no_gpu_and_env_win(self):
         self.check_cpu(self.parse(*self.switches, "--no-gpu"))
         self.assertEqual(os.environ["ODM_NO_GPU"], "1")

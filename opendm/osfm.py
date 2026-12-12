@@ -436,6 +436,8 @@ class OSFMContext:
             try:
                 self.run('detect_features')
             except system.SubprocessException as e:
+                if e.errorCode in (130, 143):
+                    raise
                 # Sometimes feature extraction by GPU can fail
                 # for various reasons, so before giving up
                 # we try to fallback to CPU

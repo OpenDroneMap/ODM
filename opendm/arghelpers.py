@@ -72,9 +72,15 @@ def _first_stage(opts_json, args, saved, diff, rerun_stages, processopts):
 
     # The previous run may have removed undistorted photos and meshes,
     # even if the flag is absent on this invocation.
-    if saved.get('optimize_disk_space') and any(
-            stage in ('openmvs', 'odm_filterpoints', 'odm_meshing', 'mvs_texturing') for stage in stages):
-        stages.append('opensfm')
+    if any(stage in ('openmvs', 'odm_filterpoints', 'odm_meshing', 'mvs_texturing') for stage in stages):
+        undistorted = os.path.join(os.path.dirname(opts_json), 'opensfm', 'undistorted')
+        # A cache-only run can clear the flag without restoring the files.
+        incomplete = (os.path.isfile(os.path.join(undistorted, 'nominal_done.txt')) and
+                      (not os.path.isdir(os.path.join(undistorted, 'images')) or
+                       any(not os.path.isfile(os.path.join(undistorted, item))
+                           for item in ('tracks.csv', 'reconstruction.json'))))
+        if saved.get('optimize_disk_space') or incomplete:
+            stages.append('opensfm')
     return min(stages, key=processopts.index)
 
 

@@ -176,7 +176,7 @@ def screened_poisson_reconstruction(inPointCloud, outMesh, depth = 8, samples = 
                 # A crashed process can leave a partial mesh. Never pass it to ReconstructMesh.
                 if os.path.isfile(outMeshDirty):
                     os.remove(outMeshDirty)
-                if threads == 1:
+                if threads == 1 or getattr(e, 'errorCode', None) in (130, 143):
                     raise
                 # Retry with fewer threads for machines affected by PoissonRecon races.
                 log.ODM_WARNING("PoissonRecon failed with %s threads (%s), retrying with %s" %
