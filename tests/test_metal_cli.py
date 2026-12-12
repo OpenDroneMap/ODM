@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from opendm import config, context, metal
-from opendm.arghelpers import args_to_dict, find_rerun_stage
+from opendm.arghelpers import args_to_dict, find_rerun_stage, save_opts
 
 
 class TestMetalCLI(unittest.TestCase):
@@ -63,6 +63,43 @@ class TestMetalCLI(unittest.TestCase):
         options.write_text(json.dumps(args_to_dict(args)))
         stages, _ = find_rerun_stage(options, self.parse(), config.rerun_stages, config.processopts)
         self.assertEqual(stages[0], "opensfm")
+
+    def test_grouped_project_restarts_before_split(self):
+        options = self.root / "options.json"
+        for explicit in (True, False):
+            groups = self.root / ("custom.txt" if explicit else "image_groups.txt")
+            groups.write_text("image.jpg 1\n")
+            flags = ["--split-image-groups", str(groups)] if explicit else []
+            options.write_text(json.dumps(args_to_dict(self.parse(*flags))))
+            for switch in self.switches:
+                stages, diff = find_rerun_stage(options, self.parse(*flags, switch),
+                                                config.rerun_stages, config.processopts)
+                self.assertEqual(stages[0], "dataset")
+                self.assertEqual(list(diff), [switch[2:].replace("-", "_")])
+            self.assertIsNone(find_rerun_stage(options, self.parse(*flags), config.rerun_stages,
+                                               config.processopts)[0])
+
+    def test_resume_after_partial_run_or_removed_intermediates(self):
+        path = self.root / "options.json"
+
+        def resume(*flags):
+            stages, _ = find_rerun_stage(path, self.parse(*flags), config.rerun_stages, config.processopts)
+            return stages[0] if stages else None
+
+        save_opts(path, self.parse("--optimize-disk-space"))
+        for switch in self.switches:
+            self.assertEqual(resume(switch), "opensfm")
+        self.assertIsNone(resume())
+        save_opts(path, self.parse("--end-with", "dataset", "--metal-depth"))
+        self.assertEqual(resume("--metal-depth"), "opensfm")
+        self.assertEqual(resume(), "opensfm")
+        save_opts(path, self.parse("--metal-depth"))
+        self.assertIsNone(resume("--metal-depth"))
+        self.assertEqual(resume(), "openmvs")
+
+        save_opts(path, self.parse("--rerun", "dataset", "--camera-yaw-offset", "12"))
+        self.assertEqual(resume("--camera-yaw-offset", "12"), "dataset")
+        self.assertEqual(resume("--metal-depth"), "dataset")
 
     def test_no_gpu_and_env_win(self):
         self.check_cpu(self.parse(*self.switches, "--no-gpu"))

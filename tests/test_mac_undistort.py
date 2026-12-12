@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -48,6 +48,42 @@ class TestMacUndistort(unittest.TestCase):
                 np.testing.assert_array_equal(backend.remap(*args), cv2.remap(*args))
             kernel.assert_called_once()
             self.assertEqual(backend.count, 0)
+
+    def test_allocation_failure_uses_original_maps_and_disables_cache(self):
+        args = (self.image, *self.maps, cv2.INTER_AREA)
+        expected = cv2.remap(*args)
+        for operation, failures in (("ascontiguousarray", [MemoryError]),
+                                    ("ascontiguousarray", [self.maps[0].copy(), MemoryError]),
+                                    ("empty_like", [MemoryError])):
+            with self.subTest(operation=operation, count=len(failures)):
+                kernel = Mock()
+                backend = RemapBackend(cv2, kernel)
+                # Prepopulate the cache with another camera's maps.
+                with backend.gpu_slot:
+                    backend.remap(self.image, *(m.copy() for m in self.maps), cv2.INTER_AREA)
+                self.assertIsNotNone(backend.maps)
+                with patch.object(np, operation, side_effect=failures) as allocation, \
+                        patch.object(cv2, "remap", wraps=cv2.remap) as cpu:
+                    frames = [backend.remap(*args), backend.remap(*args)]
+                    self.assertEqual(allocation.call_count, len(failures))
+                    self.assertEqual(cpu.call_count, 2)
+                    for call in cpu.call_args_list:
+                        self.assertIs(call.args[1], self.maps[0])
+                        self.assertIs(call.args[2], self.maps[1])
+                for frame in frames:
+                    np.testing.assert_array_equal(frame, expected)
+                kernel.assert_not_called()
+                self.assertIsNone(backend.kernel)
+                self.assertIsNone(backend.maps)
+                self.assertFalse(backend.gpu_slot.locked())
+                self.assertEqual((backend.count, backend.cpu_count), (0, 3))
+
+    def test_opencv_allocation_error_is_not_retried(self):
+        backend = RemapBackend(cv2, None)
+        with patch.object(cv2, "remap", side_effect=MemoryError) as cpu:
+            with self.assertRaises(MemoryError):
+                backend.remap(self.image, *self.maps, cv2.INTER_LINEAR)
+            cpu.assert_called_once()
 
     def test_non_rgb_and_mask_bypass(self):
         def unexpected(*args):

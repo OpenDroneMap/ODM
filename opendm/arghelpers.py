@@ -30,47 +30,79 @@ def args_to_dict(args):
     
     return result
 
+def _saved_options(path):
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding='utf-8') as f:
+                saved = json.load(f)
+            if isinstance(saved, dict):
+                return saved
+        except (OSError, ValueError) as e:
+            log.ODM_WARNING("Cannot read options from %s: %s" % (path, e))
+    return None
+
+
+def _changes(saved, args, rerun_stages):
+    if saved is None:
+        return {}
+    return {opt: saved.get(opt) for opt, value in args_to_dict(args).items()
+            if rerun_stages.get(opt) is not None and value != saved.get(opt)}
+
+
+def compare_args(opts_json, args, rerun_stages):
+    return _changes(_saved_options(opts_json), args, rerun_stages)
+
+
+def _first_stage(opts_json, args, saved, diff, rerun_stages, processopts):
+    if saved is None:
+        return None
+    stages = [rerun_stages[opt] for opt in diff]
+    pending = saved.get('_pending_rerun_from')
+    if pending in processopts:
+        stages.append(pending)
+    if not stages:
+        return None
+
+    # Grouped projects perform the downstream work in submodels.
+    # A rerun starting after merge would reuse stale split results.
+    default_groups = os.path.join(os.path.dirname(opts_json), 'image_groups.txt')
+    if ('split_is_set' in args or 'split_image_groups_is_set' in args
+            or os.path.isfile(default_groups)):
+        return 'dataset'
+
+    # The previous run may have removed undistorted photos and meshes,
+    # even if the flag is absent on this invocation.
+    if saved.get('optimize_disk_space') and any(
+            stage in ('openmvs', 'odm_filterpoints', 'odm_meshing', 'mvs_texturing') for stage in stages):
+        stages.append('opensfm')
+    return min(stages, key=processopts.index)
+
+
 def save_opts(opts_json, args):
+    from opendm import config
+    options = args_to_dict(args)
+    # A successful early stop can leave older downstream artifacts in place.
+    # Preserve the earliest dirty stage across partial runs and option reversals.
+    stop = options.get('rerun') or options.get('end_with')
+    if stop and stop != config.processopts[-1]:
+        saved = _saved_options(opts_json)
+        diff = _changes(saved, args, config.rerun_stages)
+        first = _first_stage(opts_json, args, saved, diff, config.rerun_stages, config.processopts)
+        if first:
+            options['_pending_rerun_from'] = first
+
     try:
         with open(opts_json, "w", encoding='utf-8') as f:
-            f.write(json.dumps(args_to_dict(args)))
+            json.dump(options, f)
     except Exception as e:
         log.ODM_WARNING("Cannot save options to %s: %s" % (opts_json, str(e)))
 
-def compare_args(opts_json, args, rerun_stages):
-    if not os.path.isfile(opts_json):
-        return {}
-
-    try:
-        diff = {}
-
-        with open(opts_json, "r", encoding="utf-8") as f:
-            prev_args = json.loads(f.read())
-        cur_args = args_to_dict(args)
-
-        for opt in cur_args:
-            cur_value = cur_args[opt]
-            prev_value = prev_args.get(opt, None)
-            stage = rerun_stages.get(opt, None)
-
-            if stage is not None and cur_value != prev_value:
-                diff[opt] = prev_value
-        
-        return diff
-    except:
-        return {}
 
 def find_rerun_stage(opts_json, args, rerun_stages, processopts):
-    # Find the proper rerun stage if one is not explicitly set
     if not ('rerun_is_set' in args or 'rerun_from_is_set' in args or 'rerun_all_is_set' in args):
-        args_diff = compare_args(opts_json, args, rerun_stages)
-        if args_diff:
-            if 'split_is_set' in args:
-                return processopts[processopts.index('dataset'):], args_diff
-
-            try:
-                stage_idxs = [processopts.index(rerun_stages[opt]) for opt in args_diff.keys() if rerun_stages[opt] is not None]
-                return processopts[min(stage_idxs):], args_diff
-            except ValueError as e:
-                print(str(e))
+        saved = _saved_options(opts_json)
+        diff = _changes(saved, args, rerun_stages)
+        first = _first_stage(opts_json, args, saved, diff, rerun_stages, processopts)
+        if first:
+            return processopts[processopts.index(first):], diff
     return None, {}

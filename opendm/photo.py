@@ -319,7 +319,14 @@ class ODM_Photo:
             camera_tags = {}
             for xtags in xmp:
                 if isinstance(xtags, dict):
-                    camera_tags.update(xtags)
+                    # A duplicate empty or invalid field must not overwrite a
+                    # valid gimbal angle from an earlier RDF description.
+                    for key in ('@drone-dji:GimbalYawDegree', '@drone-dji:FlightYawDegree',
+                                '@drone-dji:GimbalPitchDegree', '@drone-dji:GimbalRollDegree',
+                                '@Camera:Yaw', 'Camera:Yaw', '@Camera:Pitch', 'Camera:Pitch',
+                                '@Camera:Roll', 'Camera:Roll'):
+                        if key in xtags and self.camera_angle(xtags, (key,)) is not None:
+                            camera_tags[key] = xtags[key]
                 try:
                     band_name = self.get_xmp_tag(xtags, ['Camera:BandName', '@Camera:BandName', 'FLIR:BandName'])
                     if band_name is not None:

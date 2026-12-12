@@ -20,6 +20,23 @@ def enabled():
             and sys.platform == "darwin" and platform.machine() == "arm64")
 
 
+def unsupported_reason(config_file):
+    """Check the resolved project settings, including BOW's automatic HAHOG choice."""
+    from opensfm.config import load_config_from_fileobject
+
+    try:
+        with open(config_file) as stream:
+            config = load_config_from_fileobject(stream)
+    except OSError as error:
+        return "cannot read the OpenSfM configuration (%s)" % error
+    feature = str(config.get("feature_type")).upper()
+    if str(config.get("matcher_type")).upper() in ("WORDS", "BOW"):
+        return "BOW matching uses HAHOG features"
+    if feature != "DSPSIFT" or not config.get("feature_root"):
+        return "requires Root DSP-SIFT (OpenSfM selected %s)" % feature
+    return None
+
+
 def load(path=LIBRARY):
     kernel = ctypes.CDLL(str(path)).odm_dspsift_v2
     kernel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,

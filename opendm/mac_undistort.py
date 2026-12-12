@@ -51,6 +51,7 @@ class RemapBackend:
         self.lock = threading.Lock()
         self.gpu_slot = threading.Lock()
         self.maps = None
+        self.cache_enabled = True
         self.cpu_count = 0
         self.count = 0
 
@@ -66,31 +67,51 @@ class RemapBackend:
                            and m.dtype == np.float32 for m in (map1, map2))):
             return self.cv.remap(src, map1, map2, interpolation, *args, **kwargs)
 
-        # OpenSfM shares immutable, column-major maps across frames. Convert
-        # once per camera, retaining only the last pair to bound memory use.
-        with self.lock:
-            if self.maps is None or self.maps[0] is not map1 or self.maps[1] is not map2:
-                self.maps = (map1, map2, np.ascontiguousarray(map1), np.ascontiguousarray(map2))
-            x, y = self.maps[2:]
-            kernel = self.kernel
-        # Keep the GPU busy without queueing every worker behind it. Other
-        # frames use the same cached maps and OpenCV's single-threaded path.
-        if kernel is not None and self.gpu_slot.acquire(blocking=False):
-            try:
-                dst = np.empty_like(src)
-                status = kernel(src.ctypes.data, x.ctypes.data, y.ctypes.data, dst.ctypes.data,
-                                src.shape[1], src.shape[0])
-                if status == 0:
-                    self.count += 1
-                    return dst
-                log.ODM_WARNING("Metal remap failed (status %d), using OpenCV" % status)
+        try:
+            x, y = self._cached_maps(map1, map2)
+            # Keep the GPU busy without queueing other workers behind it.
+            with self.lock:
+                kernel = self.kernel
+                if kernel is not None and not self.gpu_slot.acquire(blocking=False):
+                    kernel = None
+            if kernel is not None:
+                try:
+                    dst = np.empty_like(src)
+                    status = kernel(src.ctypes.data, x.ctypes.data, y.ctypes.data, dst.ctypes.data,
+                                    src.shape[1], src.shape[0])
+                    if status == 0:
+                        self.count += 1
+                        return dst
+                    with self.lock:
+                        self.kernel = None
+                    del dst
+                    log.ODM_WARNING("Metal remap failed (status %d), using OpenCV" % status)
+                finally:
+                    self.gpu_slot.release()
+        except MemoryError:
+            # Drop optional storage, including local references, before retrying.
+            # A failure in OpenCV itself should propagate without a second retry.
+            with self.lock:
+                self.cache_enabled = False
+                self.maps = None
                 self.kernel = None
-                del dst
-            finally:
-                self.gpu_slot.release()
+            x, y = map1, map2
+            dst = None
+            log.ODM_WARNING("Insufficient memory for remap buffers, using OpenCV with original maps")
         with self.lock:
             self.cpu_count += 1
         return self.cv.remap(src, x, y, interpolation)
+
+    def _cached_maps(self, map1, map2):
+        # OpenSfM shares immutable, column-major maps across frames. Release
+        # the previous camera's copies before allocating a replacement pair.
+        with self.lock:
+            if not self.cache_enabled:
+                return map1, map2
+            if self.maps is None or self.maps[0] is not map1 or self.maps[1] is not map2:
+                self.maps = None
+                self.maps = (map1, map2, np.ascontiguousarray(map1), np.ascontiguousarray(map2))
+            return self.maps[2:]
 
 
 _backend_lock = threading.Lock()
@@ -115,5 +136,5 @@ def mac_undistortion(ds, no_gpu):
         finally:
             undistort.cv2 = cv
             ds.io_handler = original_handler
-            log.ODM_INFO("RGB lens correction: %d Apple Metal, %d CPU with cached maps" %
+            log.ODM_INFO("RGB lens correction: %d Apple Metal, %d CPU" %
                          (backend.count, backend.cpu_count))

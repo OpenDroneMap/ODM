@@ -7,6 +7,12 @@ class TestOSFM(unittest.TestCase):
     def setUp(self):
         pass
 
+    def test_parent_grouping_file_stays_out_of_submodels(self):
+        args = config.config(["--project-path", "/datasets", "--split-image-groups", "parent.txt"])
+        child = get_submodel_argv(args)
+        self.assertNotIn("--split-image-groups", child)
+        self.assertNotIn("parent.txt", child)
+
     def test_get_submodel_argv(self):
         # Base
         args = config.config(["--project-path", "/datasets"])

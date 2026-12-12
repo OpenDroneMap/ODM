@@ -49,7 +49,8 @@ class TestCameraHeadings(unittest.TestCase):
     def test_split_xmp_and_invalid_tags(self):
         descriptions = [{'@drone-dji:GimbalYawDegree': '40/2', '@drone-dji:FlightYawDegree': '180'},
                         {'@drone-dji:GimbalPitchDegree': '-60', '@drone-dji:GimbalRollDegree': '.2'},
-                        {'@drone-dji:FlightYawDegree': '190'}]
+                        {'@drone-dji:FlightYawDegree': '190', '@drone-dji:GimbalYawDegree': 'NaN',
+                         '@drone-dji:GimbalRollDegree': '', '@drone-dji:GimbalPitchDegree': '1/0'}]
         with patch.object(ODM_Photo, 'get_xmp', return_value=descriptions):
             photo = ODM_Photo("tests/assets/test_0001.jxl")
         self.assertEqual(photo.yaw, 20.)

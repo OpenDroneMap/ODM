@@ -34,8 +34,11 @@ class OSFMContext:
             import shlex
             from opendm import mac_features
             if mac_features.enabled():
-                return system.run(shlex.join([sys.executable, "-I", "-B", mac_features.__file__,
-                                              command, self.opensfm_project_path]))
+                reason = mac_features.unsupported_reason(self.get_config_file_path())
+                if reason is None:
+                    return system.run(shlex.join([sys.executable, "-I", "-B", mac_features.__file__,
+                                                  command, self.opensfm_project_path]))
+                log.ODM_WARNING("Ignoring --metal-features (%s)" % reason)
         osfm_bin = os.path.join(context.opensfm_path, 'bin', 'opensfm')
         system.run('"%s" %s "%s"' %
                     (osfm_bin, command, self.opensfm_project_path))
@@ -681,7 +684,7 @@ def get_submodel_argv(args, submodels_path = None, submodel_name = None):
         reading the contents of --boundary
     """
     assure_always = ['orthophoto_cutline', 'dem_euclidean_map', 'skip_3dmodel', 'skip_report']
-    remove_always = ['split', 'split_overlap', 'rerun_from', 'rerun', 'gcp', 'end_with', 'sm_cluster', 'rerun_all', 'pc_csv', 'pc_las', 'pc_ept', 'tiles', 'copy-to', 'cog']
+    remove_always = ['split', 'split_image_groups', 'split_overlap', 'rerun_from', 'rerun', 'gcp', 'end_with', 'sm_cluster', 'rerun_all', 'pc_csv', 'pc_las', 'pc_ept', 'tiles', 'copy-to', 'cog']
     read_json_always = ['cameras', 'boundary']
 
     argv = sys.argv

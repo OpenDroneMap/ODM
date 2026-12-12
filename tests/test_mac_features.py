@@ -3,12 +3,14 @@ import ctypes
 import os
 import shlex
 import sys
+import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
 
-from opendm import mac_features, osfm
+from opendm import config, mac_features, osfm
 
 
 class MetalFeaturesTest(unittest.TestCase):
@@ -18,6 +20,7 @@ class MetalFeaturesTest(unittest.TestCase):
     def test_opt_in(self):
         ctx = osfm.OSFMContext("survey with spaces")
         with patch.dict(os.environ, {}, clear=True), patch.object(osfm.system, "run") as command, \
+                patch.object(mac_features, "unsupported_reason", return_value=None), \
                 patch.object(sys, "platform", "darwin"), \
                 patch.object(mac_features.platform, "machine", return_value="arm64"):
             ctx.run("detect_features")
@@ -36,6 +39,38 @@ class MetalFeaturesTest(unittest.TestCase):
             os.environ["ODM_NO_GPU"] = "1"
             ctx.run("detect_features")
             self.assertEqual(command.call_args, cpu)
+
+    def test_resolved_matcher_selects_extractor(self):
+        # Both explicit BOW and the default for photos without GPS override
+        # the requested feature type. An explicit FLANN choice still works.
+        for gps, matcher, metal in ((True, "bow", False), (False, None, False),
+                                    (True, None, True), (False, "flann", True)):
+            with self.subTest(gps=gps, matcher=matcher), tempfile.TemporaryDirectory() as tmp, \
+                    patch.object(config, "args", None), patch.object(osfm.context, "settings_path", None):
+                opts = ["--project-path", tmp, "--feature-type", "dspsift", "--metal-features"]
+                if matcher:
+                    opts.extend(["--matcher-type", matcher])
+                args = config.config(opts)
+                coordinate = 1.0 if gps else None
+                photo = SimpleNamespace(latitude=coordinate, longitude=coordinate, altitude=None,
+                                        filename="test.jpg", mask=None, width=1200, height=900)
+                scene = SimpleNamespace(photos=[photo], multi_camera=None, is_georeferenced=lambda: False,
+                                        gcp=SimpleNamespace(gcp_path=None))
+                ctx = osfm.OSFMContext(tmp)
+                with patch.object(osfm.log, "ODM_INFO"), patch.object(osfm.log, "ODM_WARNING"):
+                    ctx.setup(args, tmp, scene)
+                # Also exercise the resumed-project path with a fresh context.
+                with patch.dict(os.environ, {"ODM_METAL_FEATURES": "1"}), \
+                        patch.object(mac_features, "enabled", return_value=True), \
+                        patch.object(osfm.system, "run") as run, patch.object(osfm.log, "ODM_WARNING") as warning:
+                    osfm.OSFMContext(tmp).run("detect_features")
+                    self.assertEqual("mac_features.py" in run.call_args.args[0], metal)
+                    if metal:
+                        warning.assert_not_called()
+                    else:
+                        warning.assert_called_once()
+                        self.assertIn("--metal-features", warning.call_args.args[0])
+                        self.assertIn("HAHOG", warning.call_args.args[0])
 
     def test_unsupported_inputs(self):
         kernel, cpu = Mock(), Mock()
