@@ -100,9 +100,9 @@ def main():
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--backend", choices=["solve", "weights", "audit"], default="solve",
                         help="Metal solve (default), patch weights only, or solve with CPU score checks")
-    args = parser.parse_args()
     parser.add_argument("--metal-fusion", action="store_true",
                         help="Also combine accepted view contributions on Metal during GPU trials")
+    args = parser.parse_args()
     if os.environ.get("ODM_NO_GPU"):
         parser.error("ODM_NO_GPU is set. Skipping the Metal benchmark.")
     if not EXE.is_file() or not args.scene.is_file() or args.workers < 1:

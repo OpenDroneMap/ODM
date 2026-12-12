@@ -102,6 +102,25 @@ class DepthChecks(unittest.TestCase):
             self.assertEqual(stats["threshold_crossings"], 5)
             self.assertEqual(stats["gpu_only"], 10)
 
+    def test_cli_fusion_only_for_opted_in_metal_trials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            scene = Path(directory) / "scene.mvs"
+            scene.touch()
+            def trial(source, root, level, workers, mode, *, fusion):
+                return dict(run=root.name, seconds=1.0)
+
+            for enabled in (False, True):
+                argv = ["benchmark.py", str(scene), str(Path(directory) / str(enabled))]
+                if enabled:
+                    argv.append("--metal-fusion")
+                with patch.object(benchmark, "EXE", scene), patch.object(benchmark.sys, "argv", argv), \
+                        patch.dict(benchmark.os.environ, {"ODM_NO_GPU": ""}), \
+                        patch.object(benchmark, "run", side_effect=trial) as run, \
+                        patch.object(benchmark.subprocess, "run"), patch("builtins.print"):
+                    benchmark.main()
+                    self.assertEqual([c.kwargs["fusion"] for c in run.call_args_list],
+                                     [False, enabled, enabled, False])
+
     def test_trial_environment_and_output_reuse(self):
         def mock_run(cmd, *, cwd, env, stdout, **kwargs):
             self.assertEqual(env["ODM_METAL_DEPTH"], expected)

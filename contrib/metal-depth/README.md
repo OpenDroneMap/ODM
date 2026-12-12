@@ -124,3 +124,29 @@ It cannot establish absolute accuracy. Compare CPU repeats first because
 the randomized multithreaded solver can yield different depths between runs.
 Keep the production solver for measurements unless independent checks
 support a change.
+
+## Compare two complete surveys
+
+Run two fresh metric ODM projects with identical images and settings. Use
+`--no-gpu` for the first project and select the desired Metal flags for
+the second. Keep intermediate files and the default binary FPCFilter
+point layout with normals and view counts. Both projects must finish all
+13 stages in one run and each have a single reconstructed component.
+
+```sh
+pixi run --locked python contrib/metal-depth/compare_surveys.py \
+  ~/Downloads/odm/survey-cpu ~/Downloads/odm/survey-metal --samples 160000
+```
+
+This read-only diagnostic compares saved features, stage times, camera
+centres and filtered clouds. It fits a similarity between common camera
+centres and reports its scale. Distances in each role's `nearest_from_other_mm`
+are from samples of the other cloud to this cloud. The local plane statistic
+is the distance of a point to a plane fitted to its twelve nearest neighbors.
+Triples are the median, 95th and 99th percentiles. Point density, real edges,
+surface shape, noise and gaps all affect these distances. No external scale
+or accuracy reference is assumed.
+
+The script builds a spatial index over one complete cloud at a time. Budget
+several GB for large surveys even if the sample count is small. Use a second
+CPU run to check repeatability.
