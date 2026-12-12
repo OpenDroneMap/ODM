@@ -197,16 +197,22 @@ def merge(input_point_cloud_files, output_file, rerun=False):
         log.ODM_WARNING("No input point cloud files to process")
         return
 
-    if io.file_exists(output_file):
-        log.ODM_WARNING("Removing previous point cloud: %s" % output_file)
-        os.remove(output_file)
+    import pdal
+    def reader(path):
+        return pdal.Reader.las(filename=os.fspath(path)).pipeline()
 
-    kwargs = {
-        'all_inputs': " ".join(map(double_quote, input_point_cloud_files)),
-        'output': output_file
-    }
-
-    system.run('lasmerge -i {all_inputs} -o "{output}"'.format(**kwargs))
+    # Never expose a partial LAZ as a completed merge after interruption.
+    expected = sum(reader(path).quickinfo['readers.las']['num_points']
+                   for path in input_point_cloud_files)
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(output_file))) as tmp:
+        candidate = os.path.join(tmp, os.path.basename(output_file))
+        inputs = " ".join(map(double_quote, input_point_cloud_files))
+        system.run('lasmerge -i {} -o {}'.format(inputs, double_quote(candidate)))
+        actual = sum(len(chunk) for chunk in reader(candidate).iterator(
+            chunk_size=131072, allowed_dims=['Z']))
+        if not actual or actual != expected:
+            raise system.ExitException("Point cloud merge produced {} of {} points".format(actual, expected))
+        os.replace(candidate, output_file)
    
 
 def fast_merge_ply(input_point_cloud_files, output_file):

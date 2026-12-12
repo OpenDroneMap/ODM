@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import shlex
 from pathlib import Path
 import tempfile
 import unittest
@@ -51,6 +52,29 @@ def write_cloud(path, labels, record=None):
 
 
 class TestGroundChecks(unittest.TestCase):
+    def test_merge_publishes_only_complete_clouds(self):
+        old = b"prior cloud"
+        self.output.write_bytes(old)
+
+        def writer(cmd):
+            dst = Path(shlex.split(cmd)[-1])
+            self.assertNotEqual(dst, self.output)
+            self.assertEqual(dst.parent.parent, self.root)
+            if mode == "interrupted":
+                dst.write_bytes(b"partial")
+                raise system.SubprocessException("interrupted", 143)
+            write_cloud(dst, [2] * (1 if mode == "short" else count))
+
+        count = 2 * ground._header(self.path)["num_points"]
+        with patch.object(system, "run", side_effect=writer):
+            for mode, error in (("interrupted", system.SubprocessException), ("short", system.ExitException)):
+                with self.assertRaises(error):
+                    point_cloud.merge([str(self.path)] * 2, str(self.output))
+                self.assertEqual(self.output.read_bytes(), old)
+            mode = "complete"
+            point_cloud.merge([str(self.path)] * 2, str(self.output))
+            self.assertEqual(ground._header(self.output)["num_points"], count)
+
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)

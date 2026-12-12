@@ -20,6 +20,14 @@ def file_exists(path_file):
     return os.path.isfile(path_file)
 
 
+def up_to_date(output, *inputs):
+    """A missing output or a newer available input invalidates a cached file."""
+    if not os.path.isfile(output):
+        return False
+    timestamp = os.stat(output).st_mtime_ns
+    return all(os.stat(src).st_mtime_ns <= timestamp for src in inputs if os.path.isfile(src))
+
+
 def dir_exists(dirname):
     return os.path.isdir(dirname)
 

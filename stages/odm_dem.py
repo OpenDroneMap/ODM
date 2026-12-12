@@ -53,13 +53,15 @@ class ODMDEMStage(types.ODM_Stage):
             dsm_output_filename = os.path.join(odm_dem_root, 'dsm.tif')
             dtm_output_filename = os.path.join(odm_dem_root, 'dtm.tif')
 
-            if (args.dtm and not io.file_exists(dtm_output_filename)) or \
-                (args.dsm and not io.file_exists(dsm_output_filename)) or \
-                outputs.get('ground_updated') or self.rerun():
+            # The LAZ can have been repaired by a separate georeferencing run.
+            needs_dsm = args.dsm or (args.dtm and args.dem_euclidean_map)
+            if ((args.dtm and not io.up_to_date(dtm_output_filename, dem_input)) or
+                    (needs_dsm and not io.up_to_date(dsm_output_filename, dem_input)) or
+                    outputs.get('ground_updated') or self.rerun()):
 
                 products = []
 
-                if args.dsm or (args.dtm and args.dem_euclidean_map): products.append('dsm')
+                if needs_dsm: products.append('dsm')
                 if args.dtm: products.append('dtm')
 
                 radius_steps = commands.get_dem_radius_steps(tree.filtered_point_cloud_stats, args.dem_gapfill_steps, resolution)

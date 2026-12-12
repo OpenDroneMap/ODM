@@ -1,122 +1,96 @@
-import time
-from opendm.dem.ground_rectification.extra_dimensions.userdata_dimension import UserDataDimension
-import pdal
-import numpy as np
-from opendm import log
-from ..point_cloud import PointCloud
-import pdb
+"""Read and write the point records used by optional terrain rectification."""
 import json
+import os
+
+import numpy as np
+import pdal
+
+from ..extra_dimensions.userdata_dimension import UserDataDimension
+from ..point_cloud import PointCloud
+
 
 def read_cloud(point_cloud_path):
-    pipeline = pdal.Pipeline('[{"type":"readers.las","filename":"%s"}]' % point_cloud_path)
+    # LAS 1.2/1.3 files can also carry a documented Extra Bytes VLR.
+    reader = dict(type="readers.las", filename=os.fspath(point_cloud_path), use_eb_vlr=True)
+    pipeline = pdal.Pipeline(json.dumps([reader]))
     pipeline.execute()
-
-    arrays = pipeline.arrays[0]
-
-    # Extract point coordinates, classification, and RGB values
-    x = arrays["X"]
-    y = arrays["Y"]
-    z = arrays["Z"]
-    classification = arrays["Classification"].astype(np.uint8)
-    red = arrays["Red"]
-    green = arrays["Green"]
-    blue = arrays["Blue"]
-
-    cloud = PointCloud.with_dimensions(x, y, z, classification, red, green, blue)
-
-    if "UserData" in arrays.dtype.names:
-        cloud.add_dimension(UserDataDimension(), arrays["UserData"])
-
+    records = pipeline.arrays[0]
+    colors = [records[k] if k in records.dtype.names else np.zeros(len(records), np.uint16)
+              for k in ('Red', 'Green', 'Blue')]
+    cloud = PointCloud.with_dimensions(records["X"], records["Y"], records["Z"],
+                                       records["Classification"].copy(), *colors)
+    # Z and UserData already view this structured array. Keep it available
+    # after concatenation without copying every field to every partition.
+    cloud.source_records = records
+    if "UserData" in records.dtype.names:
+        cloud.add_dimension(UserDataDimension(), records["UserData"])
     return pipeline.metadata["metadata"]["readers.las"], cloud
 
 
-def safe_add_metadata(pipeline, metadata, key, sourcekey=None):
-    k = key if sourcekey is None else sourcekey
-    if k in metadata:
-        pipeline["pipeline"][0][key] = metadata[k]
+def _copy_records(rows, cloud, start):
+    """Preserve each original row by index. Only extensions get blank attributes."""
+    source = cloud.source_records
+    section = slice(start, start + len(rows))
+    indices = cloud.indices[section]
+    if (indices < 0).any():
+        raise ValueError("Invalid source index in rectified point cloud")
+    original = indices < len(source)
+    if original.all():
+        np.take(source, indices, out=rows)
+    else:
+        rows[:] = 0
+        rows[original] = source[indices[original]]
+        for key in ('Synthetic', 'ReturnNumber', 'NumberOfReturns'):
+            if key in rows.dtype.names:
+                rows[key][~original] = 1
+
+    rows['X'], rows['Y'] = cloud.xy[section].T
+    rows['Z'] = cloud.z[section]
+    rows['Classification'] = cloud.classification[section]
+    for column, key in enumerate(('Red', 'Green', 'Blue')):
+        if key in rows.dtype.names:
+            rows[key] = cloud.rgb[section, column]
+    if 'UserData' in cloud.extra_dimensions:
+        rows['UserData'] = cloud.extra_dimensions['UserData'][section]
+
+
+def _copy_vlr(record):
+    # PDAL creates these from the selected codec, CRS and output fields.
+    # Forwarding their old versions would produce duplicate definitions.
+    user_id = record['user_id']
+    return (user_id not in ('laszip encoded', 'LASF_Projection', 'copc')
+            and (user_id, record['record_id']) != ('LASF_Spec', 4))
 
 
 def write_cloud(metadata, point_cloud, output_point_cloud_path):
+    filename = os.fspath(output_point_cloud_path)
+    writer = dict(type='writers.las', filename=filename,
+                  compression=filename.lower().endswith('.laz'), extra_dims='all')
+    for key in ('scale_x', 'scale_y', 'scale_z', 'offset_x', 'offset_y', 'offset_z',
+                'dataformat_id', 'system_id', 'software_id', 'creation_doy', 'creation_year',
+                'minor_version', 'major_version', 'file_source_id', 'global_encoding'):
+        if key in metadata:
+            writer[key] = metadata[key]
+    if metadata.get('spatialreference'):
+        writer['a_srs'] = metadata['spatialreference']
+    writer['vlrs'] = [record for k, record in metadata.items()
+                      if k.startswith('vlr_') and _copy_vlr(record)]
 
-    # Adapt points to scale and offset
-    x, y = np.hsplit(point_cloud.xy, 2)
+    # Refill a bounded buffer instead of constructing a second full cloud.
+    total = point_cloud.len()
+    if not total:
+        raise ValueError("Cannot write an empty rectified point cloud")
+    buffer = np.empty(min(total, 65536), dtype=point_cloud.source_records.dtype)
+    start = 0
 
-    red, green, blue = np.hsplit(point_cloud.rgb, 3)
+    def fill():
+        nonlocal start
+        n = min(len(buffer), total - start)
+        if n:
+            _copy_records(buffer[:n], point_cloud, start)
+            start += n
+        return n
 
-    arrays = np.zeros(len(x),
-                      dtype=[('X', '<f8'),
-                             ('Y', '<f8'),
-                             ('Z', '<f8'),
-                             ('Intensity', '<u2'),
-                             ('ReturnNumber', 'u1'),
-                             ('NumberOfReturns', 'u1'),
-                             ('ScanDirectionFlag', 'u1'),
-                             ('EdgeOfFlightLine', 'u1'),
-                             ('Classification', 'u1'),
-                             ('ScanAngleRank', '<f4'),
-                             ('UserData', 'u1'),
-                             ('PointSourceId', '<u2'),
-                             ('GpsTime', '<f8'),
-                             ('Red', '<u2'),
-                             ('Green', '<u2'),
-                             ('Blue', '<u2')])
-    arrays['X'] = x.ravel()
-    arrays['Y'] = y.ravel()
-    arrays['Z'] = point_cloud.z
-    arrays['Classification'] = point_cloud.classification.astype(np.uint8).ravel()
-    arrays['Red'] = red.astype(np.uint8).ravel()
-    arrays['Green'] = green.astype(np.uint8).ravel()
-    arrays['Blue'] = blue.astype(np.uint8).ravel()
-
-    if "UserData" in point_cloud.extra_dimensions:
-        arrays['UserData'] = point_cloud.extra_dimensions["UserData"].ravel()
-
-    writer_pipeline = {
-        "pipeline": [
-            {
-                "type": "writers.las",
-                "filename": output_point_cloud_path,
-                "compression": "lazperf",
-                "extra_dims": "all"
-            }
-        ]
-    }
-
-    safe_add_metadata(writer_pipeline, metadata, "scale_x")
-    safe_add_metadata(writer_pipeline, metadata, "scale_y")
-    safe_add_metadata(writer_pipeline, metadata, "scale_z")
-    safe_add_metadata(writer_pipeline, metadata, "offset_x")
-    safe_add_metadata(writer_pipeline, metadata, "offset_y")
-    safe_add_metadata(writer_pipeline, metadata, "offset_z")
-    safe_add_metadata(writer_pipeline, metadata, "a_srs", "spatialreference")
-    safe_add_metadata(writer_pipeline, metadata, "dataformat_id")
-    safe_add_metadata(writer_pipeline, metadata, "system_id")
-    safe_add_metadata(writer_pipeline, metadata, "software_id")
-    safe_add_metadata(writer_pipeline, metadata, "creation_doy")
-    safe_add_metadata(writer_pipeline, metadata, "creation_year")
-    safe_add_metadata(writer_pipeline, metadata, "minor_version")
-    safe_add_metadata(writer_pipeline, metadata, "major_version")
-    safe_add_metadata(writer_pipeline, metadata, "file_source_id")
-    safe_add_metadata(writer_pipeline, metadata, "global_encoding")
-
-    # The metadata object contains the VLRs as fields called "vlr_N" where N is the index of the VLR
-    # We have to copy them over to the writer pipeline as a list of dictionaries in the "vlrs" field
-    writer_pipeline["pipeline"][0]["vlrs"] = []
-
-    i = 0
-    while True:
-        vlr_field = "vlr_%d" % i
-        if vlr_field in metadata:
-            vlr = metadata[vlr_field]
-            writer_pipeline["pipeline"][0]["vlrs"].append({
-                "record_id": vlr["record_id"],
-                "user_id": vlr["user_id"],
-                "description": vlr["description"],
-                "data": vlr["data"]
-            })
-            i += 1
-        else:
-            break
-
-    pipeline = pdal.Pipeline(json.dumps(writer_pipeline), arrays=[arrays])
-    pipeline.execute()
+    pipeline = pdal.Pipeline(json.dumps([writer]), arrays=[buffer], stream_handlers=[fill])
+    if pipeline.execute_streaming(chunk_size=len(buffer)) != total:
+        raise ValueError("Incomplete rectified point cloud")

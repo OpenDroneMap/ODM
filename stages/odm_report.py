@@ -28,7 +28,7 @@ def hms(seconds):
 
 
 def generate_point_cloud_stats(input_point_cloud, pc_info_file, rerun=False):
-    if not os.path.exists(pc_info_file) or rerun:
+    if rerun or not io.up_to_date(pc_info_file, input_point_cloud):
         export_info_json(input_point_cloud, pc_info_file)
 
     if os.path.exists(pc_info_file):
@@ -93,8 +93,14 @@ class ODMReport(types.ODM_Stage):
         osfm_stats_json = octx.path("stats", "stats.json")
         codem_stats_json = octx.path("stats", "codem", "registration.json")
         report_pdf = os.path.join(tree.odm_report, "report.pdf")
-        cached = os.path.isfile(odm_stats_json) and not self.rerun()
-        if cached and os.path.isfile(report_pdf):
+        sources = [osfm_stats_json, codem_stats_json, tree.odm_georeferencing_model_laz,
+                   tree.filtered_point_cloud, tree.odm_orthophoto_tif]
+        for product in ('dsm', 'dtm'):
+            if getattr(args, product):
+                sources.append(tree.path("odm_dem", product + ".tif"))
+        cached = (not self.rerun() and not outputs.get('ground_updated') and
+                  io.up_to_date(odm_stats_json, *sources))
+        if cached and io.up_to_date(report_pdf, odm_stats_json):
             log.ODM_INFO("Found existing report %s" % report_pdf)
             return
 
@@ -127,7 +133,7 @@ class ODMReport(types.ODM_Stage):
             log.ODM_WARNING("Cannot generate report, point cloud statistics are missing")
             return
         if cached:
-            octx.export_report(report_pdf, odm_stats)
+            octx.export_report(report_pdf, odm_stats, rerun=os.path.isfile(report_pdf))
             return
 
         odm_stats['point_cloud_statistics']['dense'] = not args.fast_orthophoto

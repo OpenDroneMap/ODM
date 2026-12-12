@@ -9,6 +9,7 @@ class PointCloud:
         self.classification = classification
         self.rgb = rgb
         self.indices = indices
+        self.source_records = None
         self.extra_dimensions = extra_dimensions
         self.extra_dimensions_metadata = extra_dimensions_metadata
 
@@ -22,21 +23,33 @@ class PointCloud:
     @staticmethod
     def with_xy(xy):
         [x, y] = np.hsplit(xy, 2)
-        empty = np.empty(xy.shape[0])
-        return PointCloud.with_dimensions(x.ravel(), y.ravel(), empty, np.empty(xy.shape[0], dtype=np.uint8), empty, empty, empty)
+        # Unfilled cells must fail the later bounding-box check. Matching
+        # LAS color depth also avoids promoting the whole cloud to float64.
+        empty = np.zeros(len(xy), dtype=np.uint16)
+        return PointCloud.with_dimensions(x.ravel(), y.ravel(), np.full(len(xy), np.nan),
+                                          np.zeros(len(xy), dtype=np.uint8), empty, empty, empty)
 
     def __getitem__(self, mask):
         masked_dimensions = { name: values[mask] for name, values in self.extra_dimensions.items() }
-        return PointCloud(self.xy[mask], self.z[mask], self.classification[mask], self.rgb[mask], self.indices[mask], masked_dimensions, self.extra_dimensions_metadata)
+        result = PointCloud(self.xy[mask], self.z[mask], self.classification[mask], self.rgb[mask],
+                            self.indices[mask], masked_dimensions, self.extra_dimensions_metadata)
+        result.source_records = self.source_records
+        return result
 
     def concatenate(self, other_cloud):
+        if not other_cloud.len():
+            return
         for name, dimension in self.extra_dimensions_metadata.items():
             if name not in other_cloud.extra_dimensions:
                 dimension.assign_default(other_cloud)
         for name, dimension in other_cloud.extra_dimensions_metadata.items():
             if name not in self.extra_dimensions:
                 dimension.assign_default(self)
-        new_indices = np.arange(len(self.indices), len(self.indices) + len(other_cloud.indices))
+        first = len(self.indices)
+        if self.source_records is not None:
+            # A subset keeps its original indices even if some are missing.
+            first = max(len(self.source_records), self.indices.max(initial=-1) + 1)
+        new_indices = np.arange(first, first + len(other_cloud.indices))
         self.xy = np.concatenate((self.xy, other_cloud.xy))
         self.z = np.concatenate((self.z, other_cloud.z))
         self.classification = np.concatenate((self.classification, other_cloud.classification))

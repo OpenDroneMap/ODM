@@ -1,5 +1,6 @@
 import unittest
 import json
+import os
 import tempfile
 from argparse import Namespace
 from pathlib import Path
@@ -20,6 +21,20 @@ class TestGroundAndReruns(unittest.TestCase):
                 opts.write_text(json.dumps({opt: 1}))
                 stages, _ = find_rerun_stage(opts, Namespace(**{opt: 2}), config.rerun_stages, config.processopts)
                 self.assertEqual(stages[0], stage, opt)
+
+    def test_dem_freshness_across_runs(self):
+        from opendm import io
+        with tempfile.TemporaryDirectory() as tmp:
+            cloud = Path(tmp) / "cloud.laz"
+            dem = Path(tmp) / "dtm.tif"
+            cloud.touch()
+            self.assertFalse(io.up_to_date(dem, cloud))
+            dem.touch()
+            os.utime(dem, (20, 20))
+            os.utime(cloud, (10, 10))
+            self.assertTrue(io.up_to_date(dem, cloud))
+            os.utime(cloud, (30, 30))
+            self.assertFalse(io.up_to_date(dem, cloud))
 
     def test_optional_ground_grid(self):
         with patch.object(system, 'run') as command:

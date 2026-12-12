@@ -221,13 +221,9 @@ class ODMMergeStage(types.ODM_Stage):
                 if not io.file_exists(tree.odm_georeferencing_model_laz) or self.rerun():
                     all_point_clouds = get_submodel_paths(tree.submodels_path, "odm_georeferencing", "odm_georeferenced_model.laz")
                     
-                    try:
-                        point_cloud.merge(all_point_clouds, tree.odm_georeferencing_model_laz, rerun=self.rerun())
-                    except Exception as e:
-                        log.ODM_WARNING("Could not merge point cloud: %s (skipping)" % str(e))
-                    else:
-                        if all_point_clouds and io.file_exists(tree.odm_georeferencing_model_laz):
-                            point_cloud.post_point_cloud_steps(args, tree, self.rerun())
+                    point_cloud.merge(all_point_clouds, tree.odm_georeferencing_model_laz, rerun=self.rerun())
+                    if all_point_clouds:
+                        point_cloud.post_point_cloud_steps(args, tree, True)
                 elif point_cloud.classification_pending(args, tree):
                     point_cloud.post_point_cloud_steps(args, tree)
                 else:

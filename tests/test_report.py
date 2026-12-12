@@ -1,4 +1,5 @@
 import datetime
+import os
 import json
 from pathlib import Path
 import tempfile
@@ -82,10 +83,27 @@ class TestReport(unittest.TestCase):
         self.stats.write_text(json.dumps(cached))
         self.stage.process(self.args, self.outputs)
         pdf = self.report / 'report.pdf'
-        export.assert_called_once_with(str(pdf), cached)
+        export.assert_called_once_with(str(pdf), cached, rerun=False)
         pdf.touch()
         self.stage.process(self.args, self.outputs)
         self.assertEqual(export.call_count, 1)
+
+    @patch.object(odm_report.OSFMContext, 'export_report')
+    def test_repaired_cloud_invalidates_cached_statistics(self, export):
+        pc = Path(self.tree.odm_georeferencing_model_laz)
+        pc.parent.mkdir()
+        pc.touch()
+        info = pc.with_suffix('.info.json')
+        info.write_text('{}')
+        self.stats.write_text('{"reconstruction_statistics": {"components": 1}}')
+        (self.report / 'report.pdf').touch()
+        self.source.write_text(self.stats.read_text())
+        os.utime(self.stats, (1, 1))
+        os.utime(info, (1, 1))
+        with patch.object(odm_report, 'export_info_json') as refresh:
+            self.stage.process(self.args, dict(self.outputs))
+            refresh.assert_called_once_with(str(pc), str(info))
+        export.assert_not_called()
 
     @patch.object(odm_report.OSFMContext, 'export_report')
     def test_dem_statistics_saved_with_report(self, export):
