@@ -4,9 +4,11 @@ Use a small scene with absolute input image paths. Results are left in the
 new output directory for inspection. The source survey must use metric units.
 """
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
+import re
 import statistics
 import subprocess
 import sys
@@ -15,9 +17,34 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 EXE = ROOT / "build" / "DensifyPointCloud"
+MODES = {"cpu": "0", "solve": "solve", "weights": "1", "audit": "audit"}
 
 
-def run(scene, directory, level, workers, metal):
+def verify_backend(log, backend, maps):
+    """Require the pinned configuration's entire sequence, including geometry."""
+    info = log.read_bytes()
+    # OpenMVS writes progress to the same stream, sometimes without a newline.
+    solves = Counter(re.findall(
+        rb"Metal multiview solve [1-9]\d*x[1-9]\d* targets=[1-9]\d* passes=(\d+) geo=(-?\d+)\b",
+        info))
+    records = (info.count(b"Metal multiview solve "), info.count(b"Metal patch weights "),
+               info.count(b"Metal frozen scores "))
+    # Two sub-resolution levels plus full resolution, then two geometric passes.
+    expected = Counter()
+    if backend in ("solve", "audit"):
+        expected = Counter({(b"3", b"-1"): 3*maps, (b"1", b"0"): maps, (b"1", b"1"): maps})
+    runs = sum(expected.values())
+    weights = 5*maps if backend == "weights" else 0
+    audits = runs if backend == "audit" else 0
+    if (b"Metal depth fallback" in info or solves != expected or
+            records != (runs, weights, audits) or
+            len(re.findall(rb"Metal frozen scores count=[1-9]\d*\b", info)) != audits):
+        raise RuntimeError(f"Incomplete or mixed {backend} run for {maps} maps. "
+                           f"Found {records} solves/weights/audits. Check {log}")
+    return runs + weights
+
+
+def run(scene, directory, level, workers, backend):
     directory.mkdir()
     config = directory / "Densify.ini"
     config.write_text("Optimize = 7\nMin Views Filter = 1\n")
@@ -30,21 +57,34 @@ def run(scene, directory, level, workers, metal):
         "--postprocess-dmaps", "7", "--archive-type", "3", "--max-threads", str(workers),
         "--cuda-device", "-2", "--tower-mode", "3", "--up-axis", "2", "-v", "0",
     ]
-    env = dict(os.environ, ODM_METAL_DEPTH=str(int(metal)), OMP_NUM_THREADS=str(workers))
+    env = dict(os.environ, ODM_METAL_DEPTH=MODES[backend], OMP_NUM_THREADS=str(workers))
     log = directory / "run.txt"
     with log.open("wb") as out:
         start = time.monotonic()
         subprocess.run(cmd, env=env, cwd=directory, stdout=out, stderr=subprocess.STDOUT, check=True)
         elapsed = time.monotonic() - start
-    info = log.read_bytes()
-    count = info.count(b"Metal patch weights ")
-    fallback = info.count(b"Metal depth fallback")
-    if bool(count) != metal or fallback:
-        raise RuntimeError(f"Unexpected backend or fallback. Check {log}")
-    maps = list(directory.glob("*.dmap"))
+    maps = sum(path.is_file() for path in directory.glob("*.dmap"))
     if not maps or not (directory / "scene_dense.ply").is_file():
         raise RuntimeError(f"Missing depth maps or cloud. Check {log}")
-    return dict(run=directory.name, seconds=elapsed, metal_dispatches=count, maps=len(maps))
+    count = verify_backend(log, backend, maps)
+    with (directory / "scene_dense.ply").open("rb") as src:
+        cloud = re.search(rb"(?m)^element vertex ([1-9]\d*)\s*$", src.read(4096))
+    if not cloud:
+        raise RuntimeError(f"Missing or empty cloud vertex list. Check {log}")
+    result = dict(run=directory.name, backend=backend, seconds=elapsed,
+                  metal_stages=count, maps=maps, points=int(cloud[1]))
+    if backend == "audit":
+        samples = re.findall(
+            rb"Metal frozen scores count=(\d+) sum=([\de+.-]+) max=([\de+.-]+) "
+            rb"crossings=(\d+) cpu_only=(\d+) gpu_only=(\d+)", log.read_bytes())
+        if len(samples) != count:
+            raise RuntimeError(f"Incomplete score audit. Check {log}")
+        n, total, high, crossings, cpu, gpu = zip(*samples)
+        result.update(score_samples=sum(map(int, n)), max_error=max(map(float, high)),
+                      mean_error=sum(map(float, total))/sum(map(int, n)),
+                      threshold_crossings=sum(map(int, crossings)),
+                      cpu_only=sum(map(int, cpu)), gpu_only=sum(map(int, gpu)))
+    return result
 
 
 def main():
@@ -53,6 +93,8 @@ def main():
     parser.add_argument("output", type=Path, help="New output directory")
     parser.add_argument("--level", type=int, default=3, choices=[1, 2, 3])
     parser.add_argument("--workers", type=int, default=8)
+    parser.add_argument("--backend", choices=["solve", "weights", "audit"], default="solve",
+                        help="Metal solve (default), patch weights only, or solve with CPU score checks")
     args = parser.parse_args()
     if os.environ.get("ODM_NO_GPU"):
         parser.error("ODM_NO_GPU is set. Skipping the Metal benchmark.")
@@ -62,14 +104,15 @@ def main():
     root.mkdir(exist_ok=False)
     runs = []
     for name in ("cpu-1", "metal-1", "metal-2", "cpu-2"):
-        entry = run(args.scene.resolve(), root / name, args.level,
-                    args.workers, name.startswith("metal"))
+        backend = args.backend if name.startswith("metal") else "cpu"
+        entry = run(args.scene.resolve(), root / name, args.level, args.workers, backend)
         print(entry, flush=True)
         runs.append(entry)
         (root / "timings.json").write_text(json.dumps(runs, indent=2) + "\n")
     for prefix in ("cpu", "metal"):
         times = [r["seconds"] for r in runs if r["run"].startswith(prefix)]
-        print(f"{prefix} mean {statistics.mean(times):.3f} s", flush=True)
+        label = f"metal ({args.backend})" if prefix == "metal" else prefix
+        print(f"{label} mean {statistics.mean(times):.3f} s", flush=True)
     for a, b in (("cpu-1", "cpu-2"), ("metal-1", "metal-2"),
                  ("cpu-1", "metal-1"), ("cpu-2", "metal-2")):
         print(f"Comparing {a} with {b}", flush=True)

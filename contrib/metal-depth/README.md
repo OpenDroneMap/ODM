@@ -4,14 +4,21 @@ This is a standalone macOS benchmark for ODM's pinned OpenMVS v2.4.0-odm.2.
 It does not replace the normal DensifyPointCloud executable. No setting in
 the production ODM command is changed.
 
-OpenMVS caches photometric weights for its weighted normalized cross
-correlation calculation. This prototype computes that cache in parallel
-on Apple silicon. Each reference pixel uses a 5 × 5 sample pattern at a
-two-pixel stride. The Metal kernel writes into the existing reference
-cache, leaving the CPU to compute any uncached entries. It runs at each
-resolution and on geometric passes. Plane scoring, propagation, refinement,
-cross-view tests, filtering and fusion still use the CPU. GPU work here is
-one component of depth estimation.
+The experimental solver runs the per-pixel PatchMatch search in Metal.
+The CPU prepares the scene, cameras, masks and resolution pyramid. The GPU
+computes bilateral patch weights, scores candidate planes against multiple
+views, propagates estimates, refines depth and normals, checks geometric
+consistency and converts the final matching costs to confidence. The CPU
+still filters and fuses the resulting maps and writes the point cloud.
+
+The GPU processes alternating checkerboard colors instead of the CPU's
+zigzag order. Neighbor reads always cross colors. The first search step
+also tests distant candidates along each axis. After the random search,
+three local propagation sweeps spread estimates at each photometric scale
+and six follow each geometric iteration. The GPU has a deterministic
+per-pixel random sequence. Expect different depth and validity maps from
+the CPU, including at edges and in low-texture areas. Validate the geometry
+before considering these outputs for measurements.
 
 ## Build
 
@@ -28,14 +35,36 @@ dependencies. It removes the temporary build directory on exit.
 
 If the conda toolchain needs an older installed macOS SDK, set `SDKROOT`
 and `CONDA_BUILD_SYSROOT` to the same supported SDK path before running it.
+For example, with the 26.5 Command Line Tools SDK installed, use
+
+```sh
+sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk
+SDKROOT="$sdk" CONDA_BUILD_SYSROOT="$sdk" ./contrib/metal-depth/build.sh
+```
+
 The isolated executable lives in `contrib/metal-depth/build/`.
 
-The kernel tests cover flat, low-contrast and textured data, bounds, and
-a scalar reference calculation. OpenMVS layout checks are compiled into
-the prototype. The Metal path is off by default, and used only with
-`ODM_METAL_DEPTH=1` on this executable. A nonempty `ODM_NO_GPU` disables it.
-Any failed Metal call resets the weight-cache sentinels to select CPU
-computation. The benchmark rejects a fallback when timing the GPU path.
+The native tests compare weights with scalar calculations, recover a
+front-facing and a tilted plane from sparsely seeded synthetic stereo
+pairs, and check masks, borders, normals, repeatability and fallback.
+A separate three-view check introduces an inconsistent depth map and
+inverted image to verify geometric penalties, aggregation and the effect
+of a coarse depth prior in low-contrast areas.
+
+The standalone binary uses the CPU when launched directly with no mode
+set. Use the benchmark driver below to select a path.
+
+| Driver option | Binary environment value for `ODM_METAL_DEPTH` | Work on the GPU |
+| --- | --- | --- |
+| `--backend solve` (benchmark default) | `solve` | Full per-pixel search and geometric checks |
+| `--backend audit` | `audit` | Same solver with sampled CPU score comparisons |
+| `--backend weights` | `1` | Reference patch weights only |
+
+A nonempty `ODM_NO_GPU` disables Metal. The solver checks the pinned layout,
+image storage, intrinsics, up to 16 target views per map and allocation
+limits. It validates returned planes and scores before copying results
+back. On an unsupported job or a failed solve, OpenMVS retries that scale
+on the CPU. A fallback or a missing stage invalidates the benchmark.
 
 Run the portable map-reader and trial checks independently with
 `pixi run --locked python -m unittest discover -s contrib/metal-depth`.
@@ -58,7 +87,13 @@ The benchmark runs CPU, Metal, Metal, CPU with identical settings. Level
 3 targets 1008 pixels on the long side for these images. Level 2 targets
 2016 and level 1 targets 4032. Timings include reading, estimation and
 fusion. The benchmark retains the individual clouds, depth maps, logs
-and timings. Budget several GB even for small scenes. The comparison
+and timings. For each depth map the driver checks three photometric
+scales and two geometric stages. A stage includes multiple GPU dispatches.
+The audit also records how often the initial scores for the same proposed
+plane cross the matching threshold, plus any differences in pixel eligibility.
+Audit timing includes CPU reference work and additional memory.
+
+Budget several GB even for small scenes. The comparison
 pools common valid pixels in memory for exact quantiles. Use small sets.
 
 For two existing runs, compare only their `.dmap` directories with

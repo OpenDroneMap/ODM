@@ -29,9 +29,15 @@ arrays for the most recent camera and use lossless ZSTD compression for the
 temporary RGB TIFFs on Apple silicon. Readers of those intermediates need
 ZSTD support. Test the pipeline if using a custom OpenCV or TIFF build.
 
-Metal covers this one operation. Feature extraction and dense reconstruction
+In the standard ODM pipeline, feature extraction and dense reconstruction
 still use the CPU on these machines. A faster remap may have little effect
 on overall time when decoding, compression or other stages dominate.
+
+The [standalone Metal depth benchmark](../contrib/metal-depth/README.md)
+can also run the per-pixel multiview depth search on Apple silicon. Use a
+separate test scene for that experiment. Its parallel search can change
+surface detail and coverage. Building it leaves the ODM executable and
+survey settings unchanged.
 
 ## Lossless texture PNGs
 

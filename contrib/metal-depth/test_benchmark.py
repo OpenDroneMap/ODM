@@ -45,9 +45,52 @@ class DepthChecks(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compare_depths.load(src)
 
-    def test_disallow_false_gpu_timings_and_output_reuse(self):
+    def test_backend_sequence(self):
+        record = b"Metal multiview solve 512x512 targets=5 passes="
+        initial = record + b"3 geo=-1\n"
+        geo0 = record + b"1 geo=0\n"
+        geo1 = record + b"1 geo=1\n"
+        audit = b"Metal frozen scores count=42 sum=0 max=0 crossings=0\n"
+        solve = b"\rEstimated depth-maps..." + initial*3 + geo0 + geo1
+        weights = b"Metal patch weights 512x512\n"*5
+        with tempfile.TemporaryDirectory() as directory:
+            log = Path(directory) / "run.txt"
+            for mode, data in (("cpu", b""), ("weights", weights), ("solve", solve),
+                               ("audit", solve.replace(record, audit+record))):
+                log.write_bytes(data*8)
+                self.assertEqual(benchmark.verify_backend(log, mode, 8), 0 if mode == "cpu" else 40)
+            for mode, data in (("cpu", weights), ("weights", weights*2),
+                               ("solve", solve.replace(geo1, geo0)), ("solve", solve+weights),
+                               ("solve", solve.replace(initial, b"")), ("audit", solve),
+                               ("solve", solve+audit), ("solve", solve+b"Metal depth fallback to CPU")):
+                log.write_bytes(data)
+                with self.subTest(mode=mode, data=data), self.assertRaises(RuntimeError):
+                    benchmark.verify_backend(log, mode, 1)
+
+    def test_audit_summary(self):
+        def mock_run(cmd, *, cwd, stdout, **kwargs):
+            for phase in (-1, -1, -1, 0, 1):
+                passes = 3 if phase == -1 else 1
+                stdout.write(b"Metal frozen scores count=50 sum=0.2 max=0.13 crossings=1 "
+                             b"cpu_only=0 gpu_only=2\n")
+                stdout.write(f"Metal multiview solve 32x32 targets=2 passes={passes} "
+                             f"geo={phase}\n".encode())
+            (cwd / "depth0000.dmap").touch()
+            (cwd / "scene_dense.ply").write_bytes(b"ply\nelement vertex 212\nend_header\n")
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(benchmark.subprocess, "run", side_effect=mock_run):
+            stats = benchmark.run("scene.mvs", Path(directory) / "audit", 3, 8, "audit")
+            self.assertEqual(stats["points"], 212)
+            self.assertEqual(stats["score_samples"], 250)
+            self.assertAlmostEqual(stats["mean_error"], .004)
+            self.assertAlmostEqual(stats["max_error"], .13)
+            self.assertEqual(stats["threshold_crossings"], 5)
+            self.assertEqual(stats["gpu_only"], 10)
+
+    def test_trial_environment_and_output_reuse(self):
         def mock_run(cmd, *, cwd, env, stdout, **kwargs):
-            self.assertEqual(env["ODM_METAL_DEPTH"], "1")
+            self.assertEqual(env["ODM_METAL_DEPTH"], expected)
             self.assertEqual(env["OMP_NUM_THREADS"], "8")
             self.assertEqual(cmd[cmd.index("--resolution-level")+1], "3")
             stdout.write(b"Metal depth fallback to CPU at 512x512\n")
@@ -56,11 +99,12 @@ class DepthChecks(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(benchmark.subprocess, "run", side_effect=mock_run):
-            trial = Path(directory) / "trial"
-            with self.assertRaises(RuntimeError):
-                benchmark.run("scene.mvs", trial, 3, 8, True)
+            for mode, expected in (("cpu", "0"), ("solve", "solve"), ("weights", "1"), ("audit", "audit")):
+                trial = Path(directory) / mode
+                with self.assertRaises(RuntimeError):
+                    benchmark.run("scene.mvs", trial, 3, 8, mode)
             with self.assertRaises(FileExistsError):
-                benchmark.run("scene.mvs", trial, 3, 8, True)
+                benchmark.run("scene.mvs", trial, 3, 8, mode)
 
 
 if __name__ == "__main__":

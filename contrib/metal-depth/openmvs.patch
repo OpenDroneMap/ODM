@@ -6,23 +6,30 @@ index 8a75c78..7570d2d 100644
 +TARGET_SOURCES(MVS PRIVATE "${ODM_METAL_OBJECT}")
 +TARGET_LINK_LIBRARIES(MVS PUBLIC "-framework Foundation" "-framework Metal")
 diff --git a/libs/MVS/SceneDensify.cpp b/libs/MVS/SceneDensify.cpp
-index 4e4bcb4..2dacfbc 100644
+index 4e4bcb4..b2a1470 100644
 --- a/libs/MVS/SceneDensify.cpp
 +++ b/libs/MVS/SceneDensify.cpp
-@@ -37,0 +38,2 @@
-+extern "C" bool odm_depth_weights(const float*, void*, uint32_t, uint32_t, size_t);
+@@ -36,0 +37,3 @@
++#include "bridge.hpp"
 +
-@@ -569,0 +572,19 @@ bool DepthMapsData::EstimateDepthMap(IIndex idxImage, int nGeometricIter)
-+		// Optional Metal precomputation, specific to the weighted 5x5
++extern "C" bool odm_depth_weights(const float*, void*, uint32_t, uint32_t, size_t);
+@@ -569 +572,24 @@ bool DepthMapsData::EstimateDepthMap(IIndex idxImage, int nGeometricIter)
+-		weightMap0.resize(size.area()-(size.width+1)*DepthEstimator::nSizeHalfWindow);
++		const auto cacheLength=size.area()-(size.width+1)*DepthEstimator::nSizeHalfWindow;
++		const char* mode=std::getenv("ODM_METAL_DEPTH");
++		const char* disableMetal=std::getenv("ODM_NO_GPU");
++		const bool enabled=mode && !(disableMetal && *disableMetal);
++		const bool audit=mode && std::strcmp(mode,"audit")==0;
++		const bool solve=enabled && (audit || std::strcmp(mode,"solve")==0);
++		if (!solve || audit) weightMap0.resize(cacheLength);
++		// Weights-only mode precomputes the weighted 5x5
 +		// reference patch. Plane scoring and refinement remain on the CPU.
 +		using Patch = DepthEstimator::Weight;
 +		static_assert(DepthEstimator::nTexels == 25 && DepthEstimator::nSizeHalfWindow == 4 && DepthEstimator::nSizeStep == 2);
 +		static_assert(sizeof(Patch) == sizeof(float)*52 && offsetof(Patch, normSq0) == sizeof(float)*51);
 +		static_assert(offsetof(Patch::Pixel, tempWeight) == sizeof(float));
 +		static_assert(offsetof(Patch, sumWeights) == sizeof(float)*50);
-+		const char* metal = std::getenv("ODM_METAL_DEPTH");
-+		const char* disabled = std::getenv("ODM_NO_GPU");
-+		if (metal && std::strcmp(metal, "1") == 0 && !(disabled && *disabled) && image.image.isContinuous()) {
++		if (enabled && std::strcmp(mode, "1") == 0 && image.image.isContinuous()) {
 +			if (odm_depth_weights(image.image.ptr<float>(), &weightMap0[0], size.width, size.height, weightMap0.size())) {
 +				std::fprintf(stderr, "Metal patch weights %dx%d\n", size.width, size.height);
 +			} else {
@@ -32,3 +39,20 @@ index 4e4bcb4..2dacfbc 100644
 +				std::fprintf(stderr, "Metal depth fallback to CPU at %dx%d\n", size.width, size.height);
 +			}
 +		}
+@@ -588,0 +615,16 @@ bool DepthMapsData::EstimateDepthMap(IIndex idxImage, int nGeometricIter)
++		if (solve) {
++			DepthEstimator estimator(iterBegin, depthData, idxPixel, weightMap0, coords);
++			estimator.lowResDepthMap = currentSizeResDepthMap;
++			if (TryMetalSolver(estimator, iterEnd-iterBegin, scaleNumber==0,
++					nGeometricIter<0 && OPTDENSE::nEstimationGeometricIters, audit)) {
++				std::fprintf(stderr,"Metal multiview solve %dx%d targets=%zu passes=%u geo=%d\n",
++					size.width,size.height,size_t(estimator.images.size()),iterEnd-iterBegin,nGeometricIter);
++				if (scaleNumber==0) return true;
++				lowResDepthMap=depthData.depthMap;
++				lowResNormalMap=depthData.normalMap;
++				continue;
++			}
++			std::fprintf(stderr,"Metal depth fallback to CPU at %dx%d\n",size.width,size.height);
++			if (!audit) weightMap0.resize(cacheLength);
++		}
++
