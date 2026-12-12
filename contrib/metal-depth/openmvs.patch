@@ -6,7 +6,7 @@ index 8a75c78..7570d2d 100644
 +TARGET_SOURCES(MVS PRIVATE "${ODM_METAL_OBJECT}")
 +TARGET_LINK_LIBRARIES(MVS PUBLIC "-framework Foundation" "-framework Metal")
 diff --git a/libs/MVS/SceneDensify.cpp b/libs/MVS/SceneDensify.cpp
-index 4e4bcb4..652eb7f 100644
+index 4e4bcb4..39ced2d 100644
 --- a/libs/MVS/SceneDensify.cpp
 +++ b/libs/MVS/SceneDensify.cpp
 @@ -36,0 +37,4 @@
@@ -59,8 +59,52 @@ index 4e4bcb4..652eb7f 100644
 +
 @@ -1373,0 +1417 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
 +	MetalFusion fusion(scene.images,pointcloud,bEstimateNormal && bEstimateColor);
-@@ -1497,0 +1542 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+@@ -1435 +1479,12 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+-		IIndex numNeighbors(0);
++		// Select the same bounded set for parallel loading and pixel lookup.
++		// A shared counter here races and can leave a live map unindexed.
++		std::vector<IIndex> fuseNeighbors;
++		for (const ViewScore& neighbor: depthData.neighbors) {
++			if (fuseNeighbors.size() >= OPTDENSE::nMaxViewsFuse)
++				break;
++			if (neighbor.ID == idxImage || neighbor.ID >= arrDepthData.size() ||
++				!arrDepthData[neighbor.ID].IsValid() ||
++				std::find(fuseNeighbors.begin(),fuseNeighbors.end(),neighbor.ID) != fuseNeighbors.end())
++				continue;
++			fuseNeighbors.push_back(neighbor.ID);
++		}
+@@ -1438,4 +1492,0 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+-		for (int64_t i=0; i<(int64_t)depthData.neighbors.size(); ++i) {
+-			const ViewScore& neighbor = depthData.neighbors[(IIndex)i];
+-		#else
+-		for (const ViewScore& neighbor: depthData.neighbors) {
+@@ -1443,4 +1494,4 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+-			const DepthData& depthDataB(arrDepthData[neighbor.ID]);
+-			if (!depthDataB.IsValid())
+-				continue;
+-			cacheDMaps.UseImage(neighbor.ID);
++		for (int64_t i=0; i<(int64_t)fuseNeighbors.size(); ++i) {
++			const IIndex idxB = fuseNeighbors[i];
++			cacheDMaps.UseImage(idxB);
++			const DepthData& depthDataB(arrDepthData[idxB]);
+@@ -1449,7 +1500 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+-			if (++numNeighbors >= OPTDENSE::nMaxViewsFuse)
+-				#ifdef DENSE_USE_OPENMP
+-				continue;
+-				#else
+-				break;
+-				#endif
+-			DepthIndex& depthIdxs = arrDepthIdx[neighbor.ID];
++			DepthIndex& depthIdxs = arrDepthIdx[idxB];
+@@ -1497,0 +1543 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
 +				if (fusion.active()) fusion.add(idxImage,x,depth,float(confidence),normal);
+@@ -1499,2 +1545 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+-				for (const ViewScore& neighbor: depthData.neighbors) {
+-					const IIndex idxImageB(neighbor.ID);
++				for (const IIndex idxImageB: fuseNeighbors) {
+@@ -1502 +1547 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
+-					if (depthDataB.IsEmpty())
++					if (depthDataB.IsEmpty() || arrDepthIdx[idxImageB].empty())
 @@ -1530,6 +1575,10 @@ void DepthMapsData::FuseDepthMaps(PointCloud& pointcloud, bool bEstimateColor, b
 -							X += imageDataB.camera.TransformPointI2W(Point3(Point2f(xB),depthB))*REAL(confidenceB);
 -							if (bEstimateColor)

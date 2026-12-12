@@ -81,6 +81,21 @@ class DepthChecks(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     benchmark.verify_backend(log, "cpu", 1, fusion=True)
 
+    @staticmethod
+    def cloud():
+        return (b"ply\nformat binary_little_endian 1.0\nelement vertex 212\n" +
+                b"".join(b"property " + name + b"\n" for name in benchmark.POINT_FIELDS) +
+                b"end_header\n" + bytes(28 * 212))
+
+    def test_short_and_malformed_cloud(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "scene_dense.ply"
+            valid = self.cloud()
+            for bad in (valid[:-1], valid[:-28*212], valid.replace(b"float32", b"float64"), valid + b"x"):
+                path.write_bytes(bad)
+                with self.assertRaises(RuntimeError):
+                    benchmark.check_cloud(path)
+
     def test_audit_summary(self):
         def mock_run(cmd, *, cwd, stdout, **kwargs):
             for phase in (-1, -1, -1, 0, 1):
@@ -90,7 +105,7 @@ class DepthChecks(unittest.TestCase):
                 stdout.write(f"Metal multiview solve 32x32 targets=2 passes={passes} "
                              f"geo={phase}\n".encode())
             (cwd / "depth0000.dmap").touch()
-            (cwd / "scene_dense.ply").write_bytes(b"ply\nelement vertex 212\nend_header\n")
+            (cwd / "scene_dense.ply").write_bytes(self.cloud())
 
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(benchmark.subprocess, "run", side_effect=mock_run):

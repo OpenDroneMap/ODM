@@ -1,16 +1,91 @@
-import shutil, os, glob, math, sys
+import shutil, os, glob, math, tempfile
 
 from opendm import log
 from opendm import io
 from opendm import system
 from opendm import metal
-from opendm import point_cloud
 from opendm import types
 from opendm.gpu import has_gpu
 from opendm.utils import get_depthmap_resolution
 from opendm.osfm import OSFMContext
-from opendm.multispectral import get_primary_band_name
 from opendm.point_cloud import fast_merge_ply
+
+
+# A normalized SIGTERM (143) is cancellation, not a reason to restart.
+_MEMORY_FAILURES = (137, 3221226505)
+_PLY_BYTES = {
+    "char": 1, "int8": 1, "uchar": 1, "uint8": 1,
+    "short": 2, "int16": 2, "ushort": 2, "uint16": 2,
+    "int": 4, "int32": 4, "uint": 4, "uint32": 4, "float": 4, "float32": 4,
+    "double": 8, "float64": 8,
+}
+
+
+def _cloud_layout(path):
+    """Check the fixed-width binary point format OpenMVS writes, without loading the cloud."""
+    try:
+        with open(path, "rb") as stream:
+            if stream.readline(128).strip() != b"ply":
+                raise ValueError("missing PLY signature")
+            encoding = stream.readline(128).strip()
+            if encoding not in (b"format binary_little_endian 1.0", b"format binary_big_endian 1.0"):
+                raise ValueError("expected a binary PLY")
+            count = None
+            properties = []
+            for _ in range(98):
+                fields = stream.readline(4096).decode("ascii").split()
+                if fields == ["end_header"]:
+                    break
+                if fields and fields[0] in ("comment", "obj_info"):
+                    continue
+                if len(fields) == 3 and fields[:2] == ["element", "vertex"] and count is None:
+                    count = int(fields[2])
+                elif len(fields) == 3 and fields[0] == "property" and count is not None:
+                    properties.append((fields[1], fields[2]))
+                else:
+                    raise ValueError("invalid point cloud header")
+            else:
+                raise ValueError("missing end_header")
+            if not count or count < 0 or not {"x", "y", "z"}.issubset(name for _, name in properties):
+                raise ValueError("expected vertices with XYZ coordinates")
+            stride = sum(_PLY_BYTES[dtype] for dtype, _ in properties)
+            if count * stride != os.fstat(stream.fileno()).st_size - stream.tell():
+                raise ValueError("point data size does not match header")
+            return count, (encoding, tuple(properties))
+    except (OSError, ValueError, KeyError) as e:
+        raise system.ExitException("Missing or incomplete OpenMVS cloud %s (%s)" % (path, e)) from e
+
+
+def _run_cloud_tool(command, output):
+    """Never reuse the output of a failed tool as a complete tile on resume."""
+    if os.path.isfile(output):
+        os.remove(output)
+    complete = False
+    try:
+        system.run(command)
+        _cloud_layout(output)
+        complete = True
+    finally:
+        if not complete and os.path.isfile(output):
+            os.remove(output)
+
+
+def _publish_tiles(paths, output):
+    # fast_merge_ply concatenates payloads. Verify all layouts and lengths
+    # first, then publish only after the merged count has also been checked.
+    layouts = [_cloud_layout(path) for path in paths]
+    if len({layout for _, layout in layouts}) != 1:
+        raise system.ExitException("OpenMVS tiles have incompatible or missing point data")
+    if len(paths) == 1:
+        os.replace(paths[0], output)
+        return
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(output), prefix="merge-") as tmp:
+        staged = os.path.join(tmp, "merged.ply")
+        fast_merge_ply(paths, staged)
+        if _cloud_layout(staged) != (sum(n for n, _ in layouts), layouts[0][1]):
+            raise system.ExitException("OpenMVS merge produced an incomplete point cloud")
+        os.replace(staged, output)
+
 
 class ODMOpenMVSStage(types.ODM_Stage):
     def process(self, args, outputs):
@@ -127,13 +202,13 @@ class ODMOpenMVSStage(types.ODM_Stage):
                     log.ODM_WARNING("OpenMVS failed with GPU, is your graphics card driver up to date? Falling back to CPU.")
                     gpu_config = ["--cuda-device -2"]
                     run_densify()
-                elif (e.errorCode == 137 or e.errorCode == 143 or e.errorCode == 3221226505) and not pc_tile:
+                elif e.errorCode in _MEMORY_FAILURES:
                     log.ODM_WARNING("OpenMVS ran out of memory, we're going to turn on tiling to see if we can process this.")
                     pc_tile = True
                     config.append("--fusion-mode 1")
                     run_densify()
                 else:
-                    raise e
+                    raise
 
             self.update_progress(85)
             files_to_remove = []
@@ -155,7 +230,7 @@ class ODMOpenMVSStage(types.ODM_Stage):
                                         openmvs_scene_file,
                                         ' '.join(config + gpu_config + extra_config)))
                 
-                scene_files = glob.glob(os.path.join(tree.openmvs, "scene_[0-9][0-9][0-9][0-9].mvs"))
+                scene_files = sorted(glob.glob(os.path.join(tree.openmvs, "scene_[0-9][0-9][0-9][0-9].mvs")))
                 if len(scene_files) == 0:
                     raise system.ExitException("No OpenMVS scenes found. This could be a bug, or the reconstruction could not be processed.")
 
@@ -191,42 +266,21 @@ class ODMOpenMVSStage(types.ODM_Stage):
                         if not args.pc_skip_geometric:
                             config.append('--geometric-iters 0')
 
-                        try:
-                            system.run('"%s" "%s" %s' % (densify_path, sf, ' '.join(config + gpu_config + extra_config)))
-                        except system.SubprocessException as e:
-                            # A killed process can leave a partial PLY. Do not merge
-                            # it or silently publish a cloud missing a whole tile.
-                            if e.errorCode != 1:
-                                raise
-                            scene_ply_files.pop()
-                            log.ODM_WARNING("Sub-scene %s could not be reconstructed, skipping..." % sf)
-                            continue
-
-                        if not io.file_exists(scene_ply_unfiltered):
-                            scene_ply_files.pop()
-                            log.ODM_WARNING("Could not compute PLY for subscene %s" % sf)
+                        _run_cloud_tool('"%s" "%s" %s' % (
+                            densify_path, sf, ' '.join(config + gpu_config + extra_config)), scene_ply_unfiltered)
+                        if args.pc_filter > 0:
+                            _run_cloud_tool('"%s" "%s" --filter-point-cloud %s -v 0 --archive-type 3 %s' % (
+                                densify_path, scene_dense_mvs, filter_point_th,
+                                ' '.join(gpu_config + extra_config)), scene_ply)
                         else:
-                            # Filter
-                            if args.pc_filter > 0:
-                                system.run('"%s" "%s" --filter-point-cloud %s -v 0 --archive-type 3 %s' % (densify_path, scene_dense_mvs, filter_point_th, ' '.join(gpu_config + extra_config)))
-                            else:
-                                # Just rename
-                                log.ODM_INFO("Skipped filtering, %s --> %s" % (scene_ply_unfiltered, scene_ply))
-                                os.rename(scene_ply_unfiltered, scene_ply)
+                            log.ODM_INFO("Skipped filtering, %s --> %s" % (scene_ply_unfiltered, scene_ply))
+                            os.replace(scene_ply_unfiltered, scene_ply)
                     else:
                         log.ODM_WARNING("Found existing dense scene file %s" % scene_ply)
 
                 # Merge
                 log.ODM_INFO("Merging %s scene files" % len(scene_ply_files))
-                if len(scene_ply_files) == 0:
-                    raise system.ExitException("Could not compute dense point cloud (no PLY files available).")
-                if len(scene_ply_files) == 1:
-                    # Simply rename
-                    os.replace(scene_ply_files[0], tree.openmvs_model)
-                    log.ODM_INFO("%s --> %s"% (scene_ply_files[0], tree.openmvs_model))
-                else:
-                    # Merge
-                    fast_merge_ply(scene_ply_files, tree.openmvs_model)
+                _publish_tiles(scene_ply_files, tree.openmvs_model)
             else:
                 def skip_filtering():
                     # Just rename
@@ -234,8 +288,9 @@ class ODMOpenMVSStage(types.ODM_Stage):
                     if not os.path.exists(scene_dense_ply):
                         raise system.ExitException("Dense reconstruction failed. This could be due to poor georeferencing or insufficient image overlap.")
 
+                    _cloud_layout(scene_dense_ply)
                     log.ODM_INFO("Skipped filtering, %s --> %s" % (scene_dense_ply, tree.openmvs_model))
-                    os.rename(scene_dense_ply, tree.openmvs_model)
+                    os.replace(scene_dense_ply, tree.openmvs_model)
 
                 # Filter all at once
                 if args.pc_filter > 0:
@@ -246,13 +301,14 @@ class ODMOpenMVSStage(types.ODM_Stage):
                             "-v 0"
                         ]
                         try:
-                            system.run('"%s" %s' % (densify_path, ' '.join(config + gpu_config + extra_config)))
+                            _run_cloud_tool('"%s" %s' % (
+                                densify_path, ' '.join(config + gpu_config + extra_config)), tree.openmvs_model)
                         except system.SubprocessException as e:
-                            if e.errorCode == 137 or e.errorCode == 143 or e.errorCode == 3221226505:
+                            if e.errorCode in _MEMORY_FAILURES:
                                 log.ODM_WARNING("OpenMVS filtering ran out of memory, visibility checks will be skipped.")
                                 skip_filtering()
                             else:
-                                raise e
+                                raise
                     else:
                         raise system.ExitException("Cannot find scene_dense.mvs, dense reconstruction probably failed. Exiting...")
                 else:

@@ -83,6 +83,13 @@ class ODMApp:
             log.logger.log_json_success()
             return 0
         except system.SubprocessException as e:
+            if e.errorCode in (130, 143):
+                signal_name = "SIGINT" if e.errorCode == 130 else "SIGTERM"
+                message = "Processing interrupted by %s. No automatic retry." % signal_name
+                log.logger.log_json_stage_error(str(e), e.errorCode, traceback.format_exc())
+                log.ODM_ERROR(message)
+                return e.errorCode
+
             print("")
             print("===== Dumping Info for Geeks (developers need this to fix bugs) =====")
             print(str(e))

@@ -28,19 +28,22 @@ def parallel_map(func, items, max_workers=1, single_thread_fallback=True):
             func(item)
         return
 
-    # Record successes so a failure never forces duplicate writes. In the
-    # previous queue implementation all workers could exit with work pending.
-    with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        jobs = [(pool.submit(func, item), item) for item in items]
-
-    failed = []
-    for job, item in jobs:
+    # Only pass a retry flag back to the caller. Keeping an ignored return
+    # value or an exception traceback on each Future can pin all the worker
+    # image buffers, just when a serial retry needs that memory.
+    def needs_retry(item):
         try:
-            job.result()
+            func(item)
         except Exception:
             if not single_thread_fallback:
                 raise
-            failed.append(item)
+            return True
+        return False
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        jobs = [(pool.submit(needs_retry, item), item) for item in items]
+
+    failed = [item for job, item in jobs if job.result()]
     if failed:
         log.ODM_WARNING("Retrying %d failed tasks with one thread" % len(failed))
         for item in failed:

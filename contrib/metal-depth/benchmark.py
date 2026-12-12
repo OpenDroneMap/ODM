@@ -48,6 +48,22 @@ def verify_backend(log, backend, maps, fusion=False):
     return runs + weights
 
 
+POINT_FIELDS = (b"float32 x", b"float32 y", b"float32 z", b"uint8 red", b"uint8 green",
+                b"uint8 blue", b"float32 nx", b"float32 ny", b"float32 nz", b"uint8 views")
+
+
+def check_cloud(path):
+    """Validate the pinned binary OpenMVS XYZ/RGB/normal/view payload."""
+    with path.open("rb") as f:
+        header = [f.readline(256).strip() for _ in range(14)]
+        vertices = re.fullmatch(rb"element vertex ([1-9]\d*)", header[2])
+        if (header[:2] != [b"ply", b"format binary_little_endian 1.0"] or not vertices or
+                header[3:13] != [b"property " + field for field in POINT_FIELDS] or
+                header[-1] != b"end_header" or path.stat().st_size != f.tell() + 28 * int(vertices[1])):
+            raise RuntimeError(f"Incomplete or unexpected point cloud. Check {path}")
+        return int(vertices[1])
+
+
 def run(scene, directory, level, workers, backend, fusion=False):
     directory.mkdir()
     config = directory / "Densify.ini"
@@ -72,12 +88,9 @@ def run(scene, directory, level, workers, backend, fusion=False):
     if not maps or not (directory / "scene_dense.ply").is_file():
         raise RuntimeError(f"Missing depth maps or cloud. Check {log}")
     count = verify_backend(log, backend, maps, fusion)
-    with (directory / "scene_dense.ply").open("rb") as src:
-        cloud = re.search(rb"(?m)^element vertex ([1-9]\d*)\s*$", src.read(4096))
-    if not cloud:
-        raise RuntimeError(f"Missing or empty cloud vertex list. Check {log}")
+    count_points = check_cloud(directory / "scene_dense.ply")
     result = dict(run=directory.name, backend=backend, metal_fusion=fusion, seconds=elapsed,
-                  metal_stages=count, maps=maps, points=int(cloud[1]))
+                  metal_stages=count, maps=maps, points=count_points)
     if backend == "audit":
         samples = re.findall(
             rb"Metal frozen scores count=(\d+) sum=([\de+.-]+) max=([\de+.-]+) "
