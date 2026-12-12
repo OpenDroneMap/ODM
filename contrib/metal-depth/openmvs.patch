@@ -1,0 +1,34 @@
+diff --git a/libs/MVS/CMakeLists.txt b/libs/MVS/CMakeLists.txt
+index 8a75c78..7570d2d 100644
+--- a/libs/MVS/CMakeLists.txt
++++ b/libs/MVS/CMakeLists.txt
+@@ -56,0 +57,2 @@ TARGET_LINK_LIBRARIES(MVS PUBLIC Common Math IO CGAL::CGAL ${CERES_LIBRARIES})
++TARGET_SOURCES(MVS PRIVATE "${ODM_METAL_OBJECT}")
++TARGET_LINK_LIBRARIES(MVS PUBLIC "-framework Foundation" "-framework Metal")
+diff --git a/libs/MVS/SceneDensify.cpp b/libs/MVS/SceneDensify.cpp
+index 4e4bcb4..2dacfbc 100644
+--- a/libs/MVS/SceneDensify.cpp
++++ b/libs/MVS/SceneDensify.cpp
+@@ -37,0 +38,2 @@
++extern "C" bool odm_depth_weights(const float*, void*, uint32_t, uint32_t, size_t);
++
+@@ -569,0 +572,19 @@ bool DepthMapsData::EstimateDepthMap(IIndex idxImage, int nGeometricIter)
++		// Optional Metal precomputation, specific to the weighted 5x5
++		// reference patch. Plane scoring and refinement remain on the CPU.
++		using Patch = DepthEstimator::Weight;
++		static_assert(DepthEstimator::nTexels == 25 && DepthEstimator::nSizeHalfWindow == 4 && DepthEstimator::nSizeStep == 2);
++		static_assert(sizeof(Patch) == sizeof(float)*52 && offsetof(Patch, normSq0) == sizeof(float)*51);
++		static_assert(offsetof(Patch::Pixel, tempWeight) == sizeof(float));
++		static_assert(offsetof(Patch, sumWeights) == sizeof(float)*50);
++		const char* metal = std::getenv("ODM_METAL_DEPTH");
++		const char* disabled = std::getenv("ODM_NO_GPU");
++		if (metal && std::strcmp(metal, "1") == 0 && !(disabled && *disabled) && image.image.isContinuous()) {
++			if (odm_depth_weights(image.image.ptr<float>(), &weightMap0[0], size.width, size.height, weightMap0.size())) {
++				std::fprintf(stderr, "Metal patch weights %dx%d\n", size.width, size.height);
++			} else {
++				// Reset all cache sentinels, including any partially written by a failed command.
++				for (auto& patch: weightMap0)
++					patch.normSq0 = 0;
++				std::fprintf(stderr, "Metal depth fallback to CPU at %dx%d\n", size.width, size.height);
++			}
++		}
