@@ -15,25 +15,13 @@ platforms = ["linux-64-cuda-12-0", "win-64-cuda-12-0"]
 
 [dependencies]
 beautifulsoup4 = "==4.13.4"
-ceres-solver = "==2.2.0"
-cgal = "6.*"             # OpenMVS v2.4.0 (AABB_traits_3.h, renamed in CGAL 6)
-nanoflann = "*"          # OpenMVS v2.4.0 (libs/Common, REQUIRED)
-cloudpickle = "*"        # OpenSfM (parallel serialization)
 exifread = "==3.5.1"
 exiftool = "*"
 fiona = "==1.10.1"
-flask = "*"              # OpenSfM (viewer only)
-fpdf2 = "==2.8.3"
 gdal = "==3.11.5"
-laszip = "*"             # OpenSfM (LAZ point-cloud support)
-leidenalg = "*"          # OpenSfM (dense clustering)
 libabseil = "==20250512.1"
-lxml = "*"               # OpenSfM (exif XMP parsing)
-lz4 = "*"                # OpenSfM (feature compression)
-matplotlib-base = "==3.10.3"  # undeclared runtime import of codem (pypi); -base omits the Qt backend
 numpy = "==2.3.2"
 onnxruntime = { version = "==1.22.2", build = "*cpu*" }  # cuda builds add ~4GB of CUDA libraries for the small sky/bg models
-opencl-headers = "==2025.06.13"  # OpenSfM
 pdal = "==2.9.2"
 piexif = "==1.1.3"
 pillow = "==11.3.0"
@@ -41,7 +29,6 @@ py-opencv = { version = "==4.12.0", build = "headless*" }  # qt6 builds pull Qt,
 pygltflib = "==1.16.5"
 pyproj = "==3.7.2"
 python = "==3.12.9"
-python-igraph = "*"      # OpenSfM (dense clustering)
 python-pdal = "*"        # Avoids duplicating pdal version. Will resolve to compatible version.
 pyyaml = "==6.0.2"
 rasterio = "==1.4.4"
@@ -49,12 +36,10 @@ scikit-image = "==0.25.2"
 scikit-learn = "==1.7.1"
 scipy = "==1.16.1"
 shapely = "==2.1.2"
-trimesh = "==4.7.1"      # undeclared runtime import of codem (pypi)
 untwine = "*"
 xmltodict = "==0.14.2"
 
 [pypi-dependencies]
-codem = "==0.26.1"
 edt = "==3.0.0"
 pillow-jxl-plugin = "==1.3.4"
 pyodm = "==1.5.12"
@@ -64,12 +49,41 @@ vmem = "==1.0.2"
 
 [target.win-64.dependencies]
 geotiff = "*"           # PDAL's pdalcpp.dll needs geotiff.dll on PATH (prod and build)
-khronos-opencl-icd-loader = "*"  # libOpenCL (ocl-icd is not built for win-64)
+
+# OpenSfM is built from source, so nothing declares its dependencies for it.
+[feature.opensfm.dependencies]
+ceres-solver = "==2.2.0"
+cloudpickle = "*"        # parallel serialization
+flask = "*"              # viewer only
+fpdf2 = "==2.8.3"        # report.py
+laszip = "*"             # LAZ point-cloud support
+leidenalg = "*"          # dense clustering
+lxml = "*"               # exif XMP parsing
+lz4 = "*"                # feature compression
+opencl-headers = "==2025.06.13"
+python-igraph = "*"      # dense clustering
 
 # libtcmalloc for bin/opensfm's LD_PRELOAD (mandatory on Linux).
-[target.linux.dependencies]
+[feature.opensfm.target.linux.dependencies]
 gperftools = "==2.18.1"
 ocl-icd = "*"           # libOpenCL (absent on aarch64 otherwise)
+
+[feature.opensfm.target.win-64.dependencies]
+khronos-opencl-icd-loader = "*"  # libOpenCL (ocl-icd is not built for win-64)
+
+# OpenMVS v2.4.0 is built from source and links these.
+[feature.openmvs.dependencies]
+cgal = "6.*"             # AABB_traits_3.h, renamed in CGAL 6
+nanoflann = "*"          # libs/Common, REQUIRED
+
+# codem runs --align. Its PyPI metadata omits matplotlib and trimesh, which it
+# imports at runtime.
+[feature.codem.dependencies]
+matplotlib-base = "==3.10.3"  # -base omits the Qt backend
+trimesh = "==4.7.1"
+
+[feature.codem.pypi-dependencies]
+codem = "==0.26.1"
 
 
 [feature.build.activation]
@@ -118,10 +132,10 @@ cuda-nvcc_win-64 = "12.*"
 cuda-cudart = "12.*"
 
 [environments]
-default = { features = ["build", "cpu"], solve-group = "default" }
-prod = { features = ["cpu"], solve-group = "default" }  # runtime only: no compilers/cmake/etc.
-gpu = { features = ["build", "gpu-build", "gpu"], solve-group = "gpu" }
-gpu-prod = { features = ["gpu"], solve-group = "gpu" } # runtime only: no compilers/cmake/etc.
+default = { features = ["build", "cpu", "opensfm", "openmvs", "codem"], solve-group = "default" }
+prod = { features = ["cpu", "opensfm", "openmvs", "codem"], solve-group = "default" }  # runtime only: no compilers/cmake/etc.
+gpu = { features = ["build", "gpu-build", "gpu", "opensfm", "openmvs", "codem"], solve-group = "gpu" }
+gpu-prod = { features = ["gpu", "opensfm", "openmvs", "codem"], solve-group = "gpu" } # runtime only: no compilers/cmake/etc.
 
 [target.win-64.activation]
 scripts = ["scripts/activate-msvc.bat"]
