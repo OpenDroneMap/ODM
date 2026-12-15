@@ -199,25 +199,3 @@ externalproject_add(fastrasterfilter
                       ${SB_EP_CMAKE_ARGS}
                       ${CONDA_CMAKE_ARGS}
 )
-
-externalproject_add(lastools
-    GIT_REPOSITORY    https://github.com/OpenDroneMap/LAStools.git
-    GIT_TAG           250
-    PREFIX            ${SB_BINARY_DIR}/lastools
-    SOURCE_DIR        ${SB_SOURCE_DIR}/lastools
-    CMAKE_ARGS        -DCMAKE_INSTALL_PREFIX:PATH=${SB_INSTALL_DIR}
-                      ${SB_EP_CMAKE_ARGS}
-)
-
-externalproject_add(draco
-    GIT_REPOSITORY    https://github.com/google/draco
-    GIT_SHALLOW       OFF
-    GIT_TAG           e801aebf9665f6dcf3b6b0a604055a300ff85aa4
-    PREFIX            ${SB_BINARY_DIR}/draco
-    SOURCE_DIR        ${SB_SOURCE_DIR}/draco
-    PATCH_COMMAND     ${CMAKE_COMMAND} -P ${SB_ROOT_DIR}/cmake/apply-patch.cmake ${SB_ROOT_DIR}/cmake/draco-no-start-group.patch
-    CMAKE_ARGS        -DDRACO_TRANSCODER_SUPPORTED=ON
-                      -DCMAKE_INSTALL_PREFIX:PATH=${SB_INSTALL_DIR}
-                      ${SB_EP_CMAKE_ARGS}
-                      ${CONDA_CMAKE_ARGS}
-)

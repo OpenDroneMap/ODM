@@ -25,7 +25,7 @@ def check_openmvs_loads():
 
 
 def main():
-    for tool in ("pdal", "untwine"):
+    for tool in ("pdal", "untwine", "lasmerge64"):
         if shutil.which(tool) is None:
             sys.exit("smoke failed: required executable not found on PATH: %s" % tool)
 
