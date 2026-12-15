@@ -90,11 +90,11 @@ codem = "==0.26.1"
 
 
 [feature.build.activation]
-env = { CMAKE_GENERATOR = "Ninja" }
+env = { CMAKE_GENERATOR = "Ninja", CMAKE_POLICY_VERSION_MINIMUM = "3.10" }
 
 [feature.build.dependencies]
 c-compiler = "*"
-cmake = "3.31.*"
+cmake = ">=4.5,<5"
 cxx-compiler = "*"
 eigen = "*"             # OpenMVS v2.4.0 (Eigen3Config.cmake, REQUIRED)
 fast_float = "*"        # For OpenSfM build
@@ -106,6 +106,12 @@ pybind11 = "*"
 pkg-config = "*"
 tbb-devel = "2022.3.*"  # headers + TBBConfig.cmake for mvstexturing (runtime tbb is transitive)
 vcglib = "2026.*"       # OpenMVS (headers)
+
+# GCC 15 no longer includes <cstdint> through other headers, which breaks
+# fastrasterfilter and LightGBM.
+[feature.build.target.linux.dependencies]
+gcc = "<15"
+gxx = "<15"
 
 [feature.build.target.win-64.dependencies]
 vswhere = "*"

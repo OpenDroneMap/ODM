@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.10)
+cmake_minimum_required(VERSION 3.10...4.5)
 
 project(ODM-SuperBuild)
 
@@ -54,6 +54,7 @@ endif()
 
 list(APPEND CMAKE_PREFIX_PATH $ENV{CONDA_PREFIX})
 set(CONDA_CMAKE_ARGS
+    "--no-warn-unused-cli"
     "-DCMAKE_PREFIX_PATH=$ENV{CONDA_PREFIX}"
     "-DPython3_ROOT_DIR=$ENV{CONDA_PREFIX}"
     "-DPython_ROOT_DIR=$ENV{CONDA_PREFIX}")
