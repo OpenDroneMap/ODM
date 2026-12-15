@@ -32,11 +32,13 @@ python = "==3.12.9"
 python-pdal = "*"        # Avoids duplicating pdal version. Will resolve to compatible version.
 pyyaml = "==6.0.2"
 rasterio = "==1.4.4"
+requests = ">=2.34,<3"
 scikit-image = "==0.25.2"
 scikit-learn = "==1.7.1"
 scipy = "==1.16.1"
 shapely = "==2.1.2"
 untwine = "*"
+urllib3 = ">=2.7,<3"
 xmltodict = "==0.14.2"
 
 [pypi-dependencies]
@@ -71,15 +73,14 @@ ocl-icd = "*"           # libOpenCL (absent on aarch64 otherwise)
 [feature.opensfm.target.win-64.dependencies]
 khronos-opencl-icd-loader = "*"  # libOpenCL (ocl-icd is not built for win-64)
 
-# OpenMVS v2.4.0 is built from source and links these.
 [feature.openmvs.dependencies]
-cgal = "6.*"             # AABB_traits_3.h, renamed in CGAL 6
-nanoflann = "*"          # libs/Common, REQUIRED
+cgal-cpp = "6.*"         # AABB_traits_3.h, renamed in CGAL 6
 
-# codem runs --align. Its PyPI metadata omits matplotlib and trimesh, which it
-# imports at runtime.
+# codem runs --align. Its PyPI metadata omits matplotlib, trimesh and
+# setuptools, which it imports at runtime.
 [feature.codem.dependencies]
 matplotlib-base = "==3.10.3"  # -base omits the Qt backend
+setuptools = "*"         # distutils, which Python 3.12 dropped
 trimesh = "==4.7.1"
 
 [feature.codem.pypi-dependencies]
@@ -97,6 +98,7 @@ eigen = "*"             # OpenMVS v2.4.0 (Eigen3Config.cmake, REQUIRED)
 fast_float = "*"        # For OpenSfM build
 git = "*"
 make = "*"              # PoissonRecon builds from a hand-written Makefile
+nanoflann = "*"          # OpenMVS (headers)
 ninja = "*"
 pybind11 = "*"
 pkg-config = "*"
