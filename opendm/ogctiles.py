@@ -67,7 +67,12 @@ def build_textured_model(input_obj, output_path, reference_lla = None, model_bou
         system.run('Obj2Tiles "{input}" "{output}" --divisions {divisions} --lat {lat} --lon {lon} --alt {alt} '.format(**kwargs))
 
     except Exception as e:
-        log.ODM_WARNING("Cannot build 3D tiles textured model: %s" % str(e))
+        log.ODM_ERROR("Cannot build 3D tiles textured model: %s" % str(e))
+        raise
+
+    tileset_path = os.path.join(output_path, "tileset.json")
+    if not os.path.isfile(tileset_path):
+        raise RuntimeError("Obj2Tiles did not produce %s" % tileset_path)
 
 def build_pointcloud(input_pointcloud, output_path, max_concurrency, rerun=False):
     if not os.path.isfile(input_pointcloud):
