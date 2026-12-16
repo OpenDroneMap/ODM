@@ -1,7 +1,6 @@
 import os
 import shutil
 import struct
-import pipes
 import fiona
 import fiona.crs
 import json
