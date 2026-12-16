@@ -121,6 +121,9 @@ odm_require_conda_package(OpenCV)
 odm_require_conda_package(GFlags)
 odm_require_conda_package(Ceres)
 odm_require_conda_package(PDAL)
+odm_require_conda_package(Eigen3)
+
+get_target_property(SB_EIGEN_INCLUDE_DIR Eigen3::Eigen INTERFACE_INCLUDE_DIRECTORIES)
 
 #########################################
 # Source-built dependencies             #
@@ -190,12 +193,13 @@ externalproject_add(dem2points
 )
 
 externalproject_add(odm_orthophoto
-    DEPENDS           opencv gdal
+    DEPENDS           opencv gdal eigen3
     GIT_REPOSITORY    https://github.com/OpenDroneMap/odm_orthophoto.git
     GIT_TAG           355
     PREFIX            ${SB_BINARY_DIR}/odm_orthophoto
     SOURCE_DIR        ${SB_SOURCE_DIR}/odm_orthophoto
     CMAKE_ARGS        -DCMAKE_INSTALL_PREFIX:PATH=${SB_INSTALL_DIR}
+                      -DEIGEN3_INCLUDE_DIR=${SB_EIGEN_INCLUDE_DIR}
                       ${SB_EP_CMAKE_ARGS}
                       ${CONDA_CMAKE_ARGS}
 )

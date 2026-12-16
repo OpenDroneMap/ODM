@@ -20,21 +20,20 @@ edt = ">=3.1.2,<4"
 exifread = "3.5.*"
 exiftool = "*"
 fiona = "1.10.*"
-gdal = "==3.11.5"
+gdal = "3.13.*"
 lastools = "2.0.*"
-libabseil = "==20250512.1"
 numpy = "2.3.*"          # 2.4 rejects the array-to-scalar conversions in codem's ICP
 onnxruntime = { version = ">=1.31,<2", build = "*cpu*" }  # cuda builds add ~4GB for no real change
-pdal = "==2.9.2"
+pdal = "2.10.*"
 piexif = ">=1.1.3,<2"
 pillow = ">=13,<14"
-py-opencv = { version = "==4.12.0", build = "headless*" }  # qt6 builds pull Qt, Clang and two LLVMs
+py-opencv = { version = "4.13.*", build = "headless*" }
 pygltflib = ">=1.16.5,<2"
-pyproj = "==3.7.2"
-python = "==3.12.9"
+pyproj = "3.8.*"
+python = "3.14.*"
 python-pdal = "*"        # Avoids duplicating pdal version. Will resolve to compatible version.
 pyyaml = ">=6.0.3,<7"
-rasterio = "==1.4.4"
+rasterio = "1.5.*"
 rawpy = "0.28.*"
 requests = ">=2.34,<3"
 scikit-image = "0.26.*"
@@ -102,7 +101,7 @@ nanoflann = ">=2.0,<3"  # OpenMVS (headers)
 ninja = "*"
 pybind11 = "*"
 pkg-config = "*"
-tbb-devel = "2022.3.*"  # headers + TBBConfig.cmake for mvstexturing (runtime tbb is transitive)
+tbb-devel = ">=2023.1,<2024"  # headers + TBBConfig.cmake for mvstexturing (runtime tbb is transitive)
 vcglib = "2026.*"       # OpenMVS (headers)
 
 # GCC 15 no longer includes <cstdint> through other headers, which breaks
