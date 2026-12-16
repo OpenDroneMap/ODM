@@ -77,6 +77,16 @@ if(APPLE)
         "-DCMAKE_INSTALL_RPATH_USE_LINK_PATH=ON")
 endif()
 
+# LTO needs LLVM's archiver. CMake searches for it under the compiler's
+# arm64-apple-darwin prefix, but conda installs it without one.
+if(APPLE)
+    list(APPEND CONDA_CMAKE_ARGS
+        "-DCMAKE_C_COMPILER_AR=$ENV{CONDA_PREFIX}/bin/llvm-ar"
+        "-DCMAKE_C_COMPILER_RANLIB=$ENV{CONDA_PREFIX}/bin/llvm-ranlib"
+        "-DCMAKE_CXX_COMPILER_AR=$ENV{CONDA_PREFIX}/bin/llvm-ar"
+        "-DCMAKE_CXX_COMPILER_RANLIB=$ENV{CONDA_PREFIX}/bin/llvm-ranlib")
+endif()
+
 set(PYTHON_HOME "$ENV{CONDA_PREFIX}")
 if(WIN32)
     set(PYTHON_EXE_PATH "${PYTHON_HOME}/python.exe")
