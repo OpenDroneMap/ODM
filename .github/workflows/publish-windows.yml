@@ -33,7 +33,7 @@ jobs:
     - name: Setup pixi
       uses: prefix-dev/setup-pixi@v0.9.3
       with:
-        pixi-version: latest
+        pixi-version: v0.86.0
         locked: true
         cache: false
         # The build env (gpu) and the shipped runtime env (gpu-prod) are both needed.

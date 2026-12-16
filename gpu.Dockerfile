@@ -1,6 +1,6 @@
 # GPU image: pixi build with cuda-toolkit, NVIDIA runtime for execution.
 
-FROM ghcr.io/prefix-dev/pixi:latest AS dev
+FROM ghcr.io/prefix-dev/pixi:0.86.0 AS dev
 
 RUN if id "ubuntu" >/dev/null 2>&1; then \
         userdel -f -r ubuntu || echo "Failed to delete ubuntu user"; \
