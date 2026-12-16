@@ -51,14 +51,9 @@ ExternalProject_Add(${_proj_name}
   #--Download step--------------
   DOWNLOAD_DIR      ${SB_DOWNLOAD_DIR}
   GIT_REPOSITORY    https://github.com/OpenDroneMap/PoissonRecon
-  GIT_TAG           97caa6d34d1b05b59888bed019dea89ced74445e
+  GIT_TAG           e7cf5aac74ecde84f8219d946c901cfd637eff17
   #--Update/Patch step----------
   UPDATE_COMMAND    ""
-  PATCH_COMMAND     ${CMAKE_COMMAND} -P ${SB_ROOT_DIR}/cmake/apply-patch.cmake
-                        ${SB_ROOT_DIR}/cmake/poissonrecon-sparsematrix-rows.patch
-                        ${SB_ROOT_DIR}/cmake/poissonrecon-zlib-byte.patch
-                        ${SB_ROOT_DIR}/cmake/poissonrecon-png-mac.patch
-                        ${SB_ROOT_DIR}/cmake/poissonrecon-macos-makefile.patch
   #--Configure step-------------
   SOURCE_DIR        ${_SB_SOURCE_DIR}
   CONFIGURE_COMMAND ""
