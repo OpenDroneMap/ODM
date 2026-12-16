@@ -1,17 +1,9 @@
 set(_proj_name openmvs)
 set(_SB_BINARY_DIR "${SB_BINARY_DIR}/${_proj_name}")
 
-externalproject_add(vcg
-    GIT_REPOSITORY  https://github.com/OpenDroneMap/VCG.git
-    GIT_TAG         285
-    UPDATE_COMMAND  ""
-    PATCH_COMMAND   ${CMAKE_COMMAND} -P ${SB_ROOT_DIR}/cmake/apply-patch.cmake ${SB_ROOT_DIR}/cmake/vcg-template-kw.patch
-    SOURCE_DIR      ${SB_SOURCE_DIR}/vcg
-    CONFIGURE_COMMAND ""
-    BUILD_IN_SOURCE 1
-    BUILD_COMMAND   ""
-    INSTALL_COMMAND ""
-)
+# conda's vcglib installs its headers under include/vcglib, which OpenMVS's
+# FindVCG.cmake does not search.
+find_path(SB_VCG_ROOT vcg/complex/complex.h PATH_SUFFIXES vcglib REQUIRED)
 
 externalproject_add(eigen34
     GIT_REPOSITORY  https://gitlab.com/libeigen/eigen.git
@@ -57,7 +49,7 @@ if(WIN32)
 endif()
 
 ExternalProject_Add(${_proj_name}
-  DEPENDS           opencv vcg
+  DEPENDS           opencv
   PREFIX            ${_SB_BINARY_DIR}
   TMP_DIR           ${_SB_BINARY_DIR}/tmp
   STAMP_DIR         ${_SB_BINARY_DIR}/stamp
@@ -70,7 +62,7 @@ ExternalProject_Add(${_proj_name}
   #--Configure step-------------
   SOURCE_DIR        ${SB_SOURCE_DIR}/${_proj_name}
   CMAKE_ARGS
-    -DVCG_ROOT=${SB_SOURCE_DIR}/vcg
+    -DVCG_ROOT=${SB_VCG_ROOT}
     -DCMAKE_INSTALL_PREFIX=${SB_INSTALL_DIR}
     -DOpenMVS_ENABLE_TESTS=OFF
     -DOpenMVS_MAX_CUDA_COMPATIBILITY=ON
