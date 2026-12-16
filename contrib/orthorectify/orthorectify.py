@@ -320,7 +320,7 @@ with rasterio.open(dem_path) as dem_raster:
             print("Iterating over DEM box: [(%s, %s), (%s, %s)] (%sx%s pixels)" % (dem_bbox_minx, dem_bbox_miny, dem_bbox_maxx, dem_bbox_maxy, dem_bbox_w, dem_bbox_h))
 
             if max_workers > 1:
-                with multiprocessing.Pool(max_workers) as p:
+                with multiprocessing.get_context("fork").Pool(max_workers) as p:
                     results = p.map(process_pixels, range(max_workers))
             else:
                 results = [process_pixels(0)]

@@ -41,7 +41,7 @@ ExternalProject_Add(${_proj_name}
   #--Download step--------------
   DOWNLOAD_DIR      ${SB_DOWNLOAD_DIR}
   GIT_REPOSITORY    https://github.com/OpenDroneMap/OpenSfM/
-  GIT_TAG           118771173cdf2ece8869f8b4e363d56a3d0b0c5c
+  GIT_TAG           03b91cf249cbe7c89c704f3cb6074e802aefe0d7
   #--Update/Patch step----------
   UPDATE_COMMAND    git submodule update --init --recursive
   #--Configure step-------------
