@@ -53,6 +53,8 @@ RS_DATABASE = {
 
     'autel robotics xt705': 30, # Autel EVO II pro
 
+    'dji fc9313': 30, # DJI Mini 5 Pro
+
     # Help us add more! 
     # See: https://github.com/OpenDroneMap/RSCalibration for instructions
 }
